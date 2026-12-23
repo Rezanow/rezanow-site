@@ -702,3 +702,58 @@ body.suit-style-cb-corners {
   padding: 6px 12px;
   font-weight: bold;
 }
+
+/* Stats filter & destructive confirmation */
+.stats-filter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+.stats-filter select {
+  height: 28px;
+  border-radius: 4px;
+  border: 1px solid #bbb;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  background: #f5f5f5;
+  color: #222;
+}
+.modal-actions button.btn-danger {
+  background: #c62828;
+  color: #fff;
+}
+
+/* Non-blocking toast banner */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(28px + var(--safe-bottom));
+  transform: translateX(-50%) translateY(10px);
+  background: rgba(20, 24, 22, 0.94);
+  color: #fff;
+  padding: 9px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  max-width: min(92vw, 420px);
+  text-align: center;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 200000;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+.toast.visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+.toast.toast-error {
+  background: rgba(155, 28, 28, 0.96);
+  border-color: rgba(255, 200, 200, 0.35);
+}
+

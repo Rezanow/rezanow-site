@@ -45,7 +45,7 @@
         <option value="cells4">4</option>
       </select>
 
-      <a href="https://rezanow.com/double_russian_reserve" target="_blank" rel="noopener noreferrer" class="header-link-btn">Double Russian Reserve</a>
+      <a href="double_russian_reserve.html" class="header-link-btn">Double Russian Reserve</a>
 
       <button id="rulesBtn" title="View rules">Rules</button>
       <button id="statsBtn" title="View stats">Stats</button>
@@ -126,6 +126,17 @@
   <div id="modalStats" class="modal-overlay">
     <div class="modal-box">
       <h2>Stats</h2>
+      <div class="stats-filter">
+        <label for="statsVariantFilter">Variant:</label>
+        <select id="statsVariantFilter" title="Filter stats by free cell count">
+          <option value="all" selected>All Variants</option>
+          <option value="cells0">0 Free Cells</option>
+          <option value="cells1">1 Free Cell</option>
+          <option value="cells2">2 Free Cells</option>
+          <option value="cells3">3 Free Cells</option>
+          <option value="cells4">4 Free Cells</option>
+        </select>
+      </div>
       <div class="stats-grid" id="statsGrid"></div>
       <div class="modal-actions">
         <button id="resetStatsBtn">Reset Stats</button>
@@ -207,7 +218,7 @@
   <script type="module" src="solitaire-firebase.js"></script>
   <script>
     window.SOLITAIRE_CONFIG = {
-      appVersion: "v0.2.40",
+      appVersion: "v0.2.41",
       gameMode: "russian_reserve",
       deckCount: 1,
       tableauCount: 7,
