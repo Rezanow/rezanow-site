@@ -144,6 +144,36 @@ let lastTickTs = Date.now();
 let timerActive = false;
 let gameFinished = false;
 let runResultRecorded = false;
+let currentSeed = null;
+
+function normalizeSeed(rawSeed) {
+  if (rawSeed === null || rawSeed === undefined) return null;
+  const cleaned = String(rawSeed).trim().replace(/^#+/, '').slice(0, 32);
+  return cleaned || null;
+}
+
+function generateDealSeed() {
+  return String(Math.floor(1000000 + Math.random() * 9000000));
+}
+
+function hashSeedToUint32(seedStr) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < seedStr.length; i++) {
+    h ^= seedStr.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function createSeededRng(seedStr) {
+  let state = hashSeedToUint32(seedStr) || 0x9e3779b9;
+  return function nextRandom() {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 let zoomLevel = 1.0;
 
@@ -249,7 +279,8 @@ function buildSnapshotPayload(persistedHistory) {
     undoCount,
     elapsedMs,
     gameFinished,
-    runResultRecorded
+    runResultRecorded,
+    currentSeed
   };
   if (HAS_DEAL_VARIANTS) {
     snapshot.currentDealVariantKey = currentDealVariantKey;
@@ -314,6 +345,7 @@ function applyHydratedGameState(parsed) {
   elapsedMs = Number.isFinite(parsed.elapsedMs) ? parsed.elapsedMs : 0;
   gameFinished = !!parsed.gameFinished;
   runResultRecorded = !!parsed.runResultRecorded;
+  currentSeed = normalizeSeed(parsed.currentSeed);
   selected = null;
   return true;
 }
@@ -377,9 +409,20 @@ function updateRunStatsUI() {
   const moveEl = document.getElementById('moveCountStat');
   const timeEl = document.getElementById('elapsedTimeStat');
   const undoEl = document.getElementById('undoCountStat');
+  const dealEl = document.getElementById('dealSeedStat');
   if (moveEl) moveEl.textContent = `Moves: ${moveCount}`;
   if (timeEl) timeEl.textContent = `Time: ${formatDuration(elapsedMs)}`;
   if (undoEl) undoEl.textContent = `Undos: ${undoCount}`;
+  if (dealEl) dealEl.textContent = currentSeed ? `Deal: #${currentSeed}` : 'Deal: Custom';
+
+  const seedLabel = currentSeed ? `#${currentSeed}` : 'Legacy Save';
+  const winDealEl = document.getElementById('winDealSeedText');
+  const loseDealEl = document.getElementById('loseDealSeedText');
+  if (winDealEl) winDealEl.textContent = seedLabel;
+  if (loseDealEl) loseDealEl.textContent = seedLabel;
+  document.querySelectorAll('.share-deal-btn').forEach(btn => {
+    btn.disabled = !currentSeed;
+  });
 }
 
 function startTimer() {
@@ -712,11 +755,136 @@ function makeDeck() {
   return d;
 }
 
-function shuffle(a) {
+function shuffle(a, rng = Math.random) {
   for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = Math.floor(rng() * (i + 1));
     [a[i], a[j]] = [a[j], a[i]];
   }
+}
+
+function buildDealShareUrl(seed = currentSeed) {
+  const url = new URL(window.location.href);
+  url.search = '';
+  url.hash = '';
+  if (seed) {
+    url.searchParams.set('deal', seed);
+    if (HAS_DEAL_VARIANTS) {
+      url.searchParams.set('variant', currentDealVariantKey);
+    }
+  }
+  return url.toString();
+}
+
+function clearDealQueryFromUrl() {
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('deal') || url.searchParams.has('seed')) {
+      url.searchParams.delete('deal');
+      url.searchParams.delete('seed');
+      url.searchParams.delete('variant');
+      window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+    }
+  } catch (e) {}
+}
+
+function showDealModal() {
+  const modal = document.getElementById('modalDeal');
+  if (!modal) return;
+  const seedTextEl = document.getElementById('currentDealSeedText');
+  const inputEl = document.getElementById('customDealSeedInput');
+  const copyBtn = document.getElementById('copyDealLinkBtn');
+  if (seedTextEl) {
+    seedTextEl.textContent = currentSeed ? `#${currentSeed}` : 'Legacy / Custom Save';
+  }
+  if (inputEl) inputEl.value = '';
+  if (copyBtn) copyBtn.disabled = !currentSeed;
+  modal.classList.add('active');
+}
+
+function closeDealModal() {
+  const modal = document.getElementById('modalDeal');
+  if (modal) modal.classList.remove('active');
+}
+
+async function copyDealLink() {
+  if (!currentSeed) {
+    showToast('No shareable seed for this legacy save.', 'error');
+    return;
+  }
+  const shareUrl = buildDealShareUrl(currentSeed);
+  let copied = false;
+  if (window.isSecureContext && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      copied = true;
+    } catch (e) {
+      copied = false;
+    }
+  }
+  if (!copied) {
+    try {
+      const temp = document.createElement('textarea');
+      temp.value = shareUrl;
+      temp.style.position = 'fixed';
+      temp.style.opacity = '0';
+      document.body.appendChild(temp);
+      temp.focus();
+      temp.select();
+      copied = document.execCommand('copy');
+      temp.remove();
+    } catch (e) {
+      copied = false;
+    }
+  }
+  showToast(copied ? `Copied link for Deal #${currentSeed}!` : 'Copy failed.', copied ? 'info' : 'error');
+}
+
+function playCustomDeal() {
+  const inputEl = document.getElementById('customDealSeedInput');
+  const seed = normalizeSeed(inputEl ? inputEl.value : '');
+  if (!seed) {
+    showToast('Enter a deal number or seed first.', 'error');
+    inputEl?.focus();
+    return;
+  }
+  start({ seed });
+  showToast(`Loaded Deal #${seed}.`);
+}
+
+function restartDeal() {
+  clearHints();
+  if (currentSeed) {
+    const seedToReplay = currentSeed;
+    start({ seed: seedToReplay, keepUrlParam: true });
+    showToast(`Restarted Deal #${seedToReplay}.`);
+    return;
+  }
+
+  // Fallback for legacy persisted games that predate deal seeds.
+  if (historyStack.length > 0) {
+    try {
+      const initial = JSON.parse(historyStack[0]);
+      if (isValidGameState(initial)) {
+        if (hasActiveRunToRecordAsLoss()) recordGameResult('loss');
+        closeModals();
+        tableau = initial.tableau;
+        foundations = initial.foundations;
+        hand = initial.hand;
+        historyStack = [];
+        selected = null;
+        resetRunStats();
+        persistGameState();
+        startTimer();
+        fit();
+        render();
+        showToast('Restarted current deal.');
+        return;
+      }
+    } catch (e) {}
+  }
+
+  closeModals();
+  showToast('Already at the start of this deal.');
 }
 
 function save() {
@@ -728,7 +896,8 @@ function save() {
     undoCount,
     elapsedMs,
     gameFinished,
-    runResultRecorded
+    runResultRecorded,
+    currentSeed
   };
   if (HAS_DEAL_VARIANTS) entry.currentDealVariantKey = currentDealVariantKey;
   historyStack.push(JSON.stringify(entry));
@@ -760,10 +929,15 @@ function undo() {
   }
 }
 
-function start() {
+function start(options = {}) {
+  const opts = (options && typeof options === 'object' && !('isTrusted' in options)) ? options : {};
+  const requestedSeed = normalizeSeed(opts.seed);
   if (hasActiveRunToRecordAsLoss()) recordGameResult('loss');
   closeModals();
+  clearHints();
   const config = getCurrentDealConfig();
+  currentSeed = requestedSeed || generateDealSeed();
+  if (!opts.keepUrlParam) clearDealQueryFromUrl();
   tableau = Array.from({ length: TABLEAU_COUNT }, () => []);
   foundations = Array.from({ length: FOUNDATION_COUNT }, () => []);
   hand = Array(config.freeCells).fill(null);
@@ -771,7 +945,7 @@ function start() {
   selected = null;
   resetRunStats();
   const deck = makeDeck();
-  shuffle(deck);
+  shuffle(deck, createSeededRng(currentSeed));
   for (let i = 0; i < TABLEAU_COUNT; i++) {
     const col = config.columns[i];
     for (let d = 0; d < col.faceDown; d++) {
@@ -1741,7 +1915,8 @@ if (resetStatsBtn) {
 [
   ['modalStats', closeStatsModal],
   ['modalExport', closeExportModal],
-  ['modalImport', closeImportModal]
+  ['modalImport', closeImportModal],
+  ['modalDeal', closeDealModal]
 ].forEach(([id, closer]) => {
   const overlay = document.getElementById(id);
   if (overlay) {
@@ -1750,6 +1925,24 @@ if (resetStatsBtn) {
     });
   }
 });
+
+const restartBtn = document.getElementById('restartBtn');
+if (restartBtn) {
+  restartBtn.addEventListener('click', restartDeal);
+}
+const dealSeedStatBtn = document.getElementById('dealSeedStat');
+if (dealSeedStatBtn) {
+  dealSeedStatBtn.addEventListener('click', showDealModal);
+}
+const customDealSeedInput = document.getElementById('customDealSeedInput');
+if (customDealSeedInput) {
+  customDealSeedInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      playCustomDeal();
+    }
+  });
+}
 
 window.addEventListener('resize', scheduleFit, { passive: true });
 window.addEventListener('orientationchange', scheduleFit, { passive: true });
@@ -1773,7 +1966,34 @@ if (hasImportApplyPending) {
   suppressPersistenceWrites = true;
 }
 
-if (loadPersistedGameState()) {
+const startupParams = new URLSearchParams(window.location.search);
+const urlSeed = normalizeSeed(startupParams.get('deal') || startupParams.get('seed'));
+const urlVariant = startupParams.get('variant');
+
+if (urlSeed && !hasImportApplyPending) {
+  const desiredVariant = (HAS_DEAL_VARIANTS && urlVariant && DEAL_VARIANTS[urlVariant])
+    ? urlVariant
+    : null;
+  let resumedMatchingUrlDeal = false;
+  if (loadPersistedGameState()) {
+    const variantMatches = !desiredVariant || currentDealVariantKey === desiredVariant;
+    if (currentSeed === urlSeed && variantMatches) {
+      resumedMatchingUrlDeal = true;
+    }
+  }
+  if (resumedMatchingUrlDeal) {
+    startTimer();
+    fit();
+    render();
+    restorePostLoadModalState();
+  } else {
+    if (desiredVariant) applyDealVariant(desiredVariant);
+    // Do not penalize an unrelated saved game when opening a shared deal link.
+    gameFinished = true;
+    start({ seed: urlSeed, keepUrlParam: true });
+    showToast(`Loaded Deal #${urlSeed}.`);
+  }
+} else if (loadPersistedGameState()) {
   startTimer();
   fit();
   render();
@@ -1875,6 +2095,11 @@ document.addEventListener('keydown', (event) => {
       closeImportModal();
       return;
     }
+    const dealModal = document.getElementById('modalDeal');
+    if (dealModal?.classList.contains('active')) {
+      closeDealModal();
+      return;
+    }
     if (mobileMenuQuery.matches && headerEl?.classList.contains('menu-open')) {
       setMenuOpen(false);
       menuToggleBtn?.focus();
@@ -1917,7 +2142,7 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
-['autoBtn', 'giveUpBtn'].forEach((id) => {
+['autoBtn', 'giveUpBtn', 'restartBtn'].forEach((id) => {
   const actionBtn = document.getElementById(id);
   if (!actionBtn) return;
   actionBtn.addEventListener('click', () => {

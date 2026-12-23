@@ -5,7 +5,7 @@
   <title>Double Russian Reserve</title>
   <!-- Accessibility: allow browser zoom; revert this line only if severe layout regressions appear. -->
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <link rel="stylesheet" href="solitaire.css?v=0.1.6" />
+  <link rel="stylesheet" href="solitaire.css?v=0.1.7" />
 </head>
 <body class="suit-style-normal">
   <header>
@@ -41,6 +41,7 @@
       <button id="statsBtn" title="View stats">Stats</button>
       <button id="exportBtn" onclick="exportSave()">Export Save</button>
       <button id="importBtn" onclick="showImportModal()">Import Save</button>
+      <button id="restartBtn" title="Restart current deal from move 0">Restart Deal</button>
       <button id="autoBtn">Auto</button>
       <button id="giveUpBtn">Give Up</button>
     </div>
@@ -50,6 +51,7 @@
     <span id="moveCountStat">Moves: 0</span>
     <span id="elapsedTimeStat">Time: 00:00</span>
     <span id="undoCountStat">Undos: 0</span>
+    <button type="button" class="deal-stat-btn" id="dealSeedStat" title="View, share, or enter a deal seed">Deal: —</button>
   </div>
 
   <div class="app">
@@ -109,7 +111,9 @@
     <div class="modal-box">
       <h2>Victory!</h2>
       <p>You have conquered the cards.</p>
+      <p class="modal-deal-info">Deal: <span class="deal-seed-badge" id="winDealSeedText">#—</span></p>
       <div class="modal-actions">
+        <button class="share-deal-btn" onclick="copyDealLink()">Copy Share Link</button>
         <button onclick="start()">Play Again</button>
       </div>
     </div>
@@ -119,8 +123,11 @@
     <div class="modal-box">
       <h2 id="modalLoseTitle" style="color:#b71c1c">Out of Moves</h2>
       <p id="modalLoseMessage">The cards have won this round.</p>
+      <p class="modal-deal-info">Deal: <span class="deal-seed-badge" id="loseDealSeedText">#—</span></p>
       <div class="modal-actions">
         <button onclick="undo()">Undo</button>
+        <button onclick="restartDeal()">Restart Deal</button>
+        <button class="share-deal-btn" onclick="copyDealLink()">Copy Share Link</button>
         <button onclick="start()">New Game</button>
       </div>
     </div>
@@ -157,6 +164,29 @@
       <div class="modal-actions">
         <button onclick="importSave()">Import</button>
         <button onclick="closeImportModal()">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="modalDeal" class="modal-overlay">
+    <div class="modal-box" style="max-width: 360px; width: 90%;">
+      <h2>Deal &amp; Seed</h2>
+      <div class="deal-current-row">
+        <span>Current Deal:</span>
+        <span class="deal-seed-badge" id="currentDealSeedText">#—</span>
+      </div>
+      <div class="modal-actions" style="margin-top: 0; margin-bottom: 14px;">
+        <button id="copyDealLinkBtn" onclick="copyDealLink()">Copy Share Link</button>
+        <button onclick="restartDeal()">Restart Deal</button>
+      </div>
+      <label for="customDealSeedInput" style="display: block; font-size: 13px; text-align: left; font-weight: 600;">Play a specific deal # or seed:</label>
+      <div class="deal-input-row">
+        <input id="customDealSeedInput" type="text" maxlength="32" placeholder="e.g. 4829173 or daily" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" />
+        <button onclick="playCustomDeal()">Play Deal</button>
+      </div>
+      <div class="modal-actions">
+        <button onclick="start()">New Random Deal</button>
+        <button onclick="closeDealModal()">Close</button>
       </div>
     </div>
   </div>
@@ -207,10 +237,10 @@
     </div>
   </div>
 
-  <script type="module" src="solitaire-firebase.js?v=0.1.6"></script>
+  <script type="module" src="solitaire-firebase.js?v=0.1.7"></script>
   <script>
     window.SOLITAIRE_CONFIG = {
-      appVersion: "v0.1.6",
+      appVersion: "v0.1.7",
       gameMode: "double_russian_reserve",
       deckCount: 2,
       tableauCount: 14,
@@ -243,6 +273,6 @@
       }
     };
   </script>
-  <script src="solitaire.js?v=0.1.6"></script>
+  <script src="solitaire.js?v=0.1.7"></script>
 </body>
 </html>
