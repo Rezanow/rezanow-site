@@ -17,7 +17,13 @@ test.describe('Russian Reserve regression tests', () => {
     });
 
     await page.goto('/');
-    await expect(page.locator('#appVersion')).toHaveText('v0.2.39');
+    await expect(page.locator('#appVersion')).toHaveText('v0.2.40');
+    const dealSummary = await page.evaluate(() => ({
+      totalCards: tableau.reduce((n, p) => n + p.length, 0) + hand.filter(Boolean).length + foundations.reduce((n, p) => n + p.length, 0),
+      cardWidth: parseFloat(getComputedStyle(document.querySelector('.card')).width),
+    }));
+    expect(dealSummary.totalCards).toBe(52);
+    expect(dealSummary.cardWidth).toBeGreaterThanOrEqual(34);
     expect(errors).toEqual([]);
     expect(assertionFailures).toEqual([]);
   });
@@ -332,7 +338,13 @@ test.describe('Double Russian Reserve regression tests', () => {
     });
 
     await page.goto('/double_russian_reserve.html');
-    await expect(page.locator('#appVersion')).toHaveText('v0.1.3');
+    await expect(page.locator('#appVersion')).toHaveText('v0.1.4');
+    const dealSummary = await page.evaluate(() => ({
+      totalCards: tableau.reduce((n, p) => n + p.length, 0) + hand.filter(Boolean).length + foundations.reduce((n, p) => n + p.length, 0),
+      cardWidth: parseFloat(getComputedStyle(document.querySelector('.card')).width),
+    }));
+    expect(dealSummary.totalCards).toBe(104);
+    expect(dealSummary.cardWidth).toBeGreaterThanOrEqual(34);
     expect(errors).toEqual([]);
     expect(assertionFailures).toEqual([]);
 
