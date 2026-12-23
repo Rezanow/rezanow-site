@@ -17,7 +17,7 @@ test.describe('Russian Reserve regression tests', () => {
     });
 
     await page.goto('/');
-    await expect(page.locator('#appVersion')).toHaveText('v0.2.40');
+    await expect(page.locator('#appVersion')).toHaveText('v0.2.41');
     const dealSummary = await page.evaluate(() => ({
       totalCards: tableau.reduce((n, p) => n + p.length, 0) + hand.filter(Boolean).length + foundations.reduce((n, p) => n + p.length, 0),
       cardWidth: parseFloat(getComputedStyle(document.querySelector('.card')).width),
@@ -338,7 +338,7 @@ test.describe('Double Russian Reserve regression tests', () => {
     });
 
     await page.goto('/double_russian_reserve.html');
-    await expect(page.locator('#appVersion')).toHaveText('v0.1.4');
+    await expect(page.locator('#appVersion')).toHaveText('v0.1.5');
     const dealSummary = await page.evaluate(() => ({
       totalCards: tableau.reduce((n, p) => n + p.length, 0) + hand.filter(Boolean).length + foundations.reduce((n, p) => n + p.length, 0),
       cardWidth: parseFloat(getComputedStyle(document.querySelector('.card')).width),
@@ -386,3 +386,118 @@ test.describe('Double Russian Reserve regression tests', () => {
     await expect(page.locator('#modalWin')).toHaveClass(/active/);
   });
 });
+
+test.describe('UX polish features', () => {
+  test('Reset Stats requires two-step confirmation and filters stats per variant', async ({ page }) => {
+    await page.goto('/');
+    await page.evaluate(() => {
+      localStorage.setItem(STATS_HISTORY_KEY, JSON.stringify([
+        { outcome: 'win', moveCount: 30, undoCount: 0, elapsedMs: 12000, finishedAt: 1700000001000, variant: 'cells3' },
+        { outcome: 'loss', moveCount: 20, undoCount: 1, elapsedMs: 8000, finishedAt: 1700000002000, variant: 'cells0' },
+        { outcome: 'win', moveCount: 25, undoCount: 0, elapsedMs: 10000, finishedAt: 1700000003000, variant: 'cells3' },
+      ]));
+    });
+
+    await page.locator('#statsBtn').click();
+    await expect(page.locator('#modalStats')).toHaveClass(/active/);
+    await expect(page.locator('#statsGrid strong').first()).toHaveText('3');
+
+    await page.locator('#statsVariantFilter').selectOption('cells3');
+    await expect(page.locator('#statsGrid strong').first()).toHaveText('2');
+    await expect(page.locator('#statsGrid strong').nth(1)).toHaveText('100.0%');
+
+    await page.locator('#statsVariantFilter').selectOption('cells0');
+    await expect(page.locator('#statsGrid strong').first()).toHaveText('1');
+    await expect(page.locator('#statsGrid strong').nth(1)).toHaveText('0.0%');
+
+    // First click arms confirmation without wiping stats
+    await page.locator('#resetStatsBtn').click();
+    await expect(page.locator('#resetStatsBtn')).toHaveText('Confirm Reset?');
+    expect(await page.evaluate(() => loadStatsHistory().length)).toBe(3);
+
+    // Second click actually wipes stats and shows non-blocking toast
+    await page.locator('#resetStatsBtn').click();
+    expect(await page.evaluate(() => loadStatsHistory().length)).toBe(0);
+    await expect(page.locator('#resetStatsBtn')).toHaveText('Reset Stats');
+    await expect(page.locator('#toastBanner')).toHaveClass(/visible/);
+    await expect(page.locator('#toastBanner')).toHaveText('Stats cleared.');
+  });
+
+  test('Escape and backdrop clicks close Stats, Export, Import, and Rules modals', async ({ page }) => {
+    await page.goto('/');
+
+    await page.locator('#statsBtn').click();
+    await expect(page.locator('#modalStats')).toHaveClass(/active/);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#modalStats')).not.toHaveClass(/active/);
+
+    await page.locator('#rulesBtn').click();
+    await expect(page.locator('#rulesModal')).not.toHaveClass(/hidden/);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#rulesModal')).toHaveClass(/hidden/);
+
+    await page.locator('#exportBtn').click();
+    await expect(page.locator('#modalExport')).toHaveClass(/active/);
+    await page.locator('#modalExport').click({ position: { x: 5, y: 5 } });
+    await expect(page.locator('#modalExport')).not.toHaveClass(/active/);
+
+    await page.locator('#importBtn').click();
+    await expect(page.locator('#modalImport')).toHaveClass(/active/);
+    await page.locator('#modalImport').click({ position: { x: 5, y: 5 } });
+    await expect(page.locator('#modalImport')).not.toHaveClass(/active/);
+  });
+
+  test('keyboard shortcuts (H, A, Ctrl+Z) work in play and are ignored in form fields', async ({ page }) => {
+    const dialogs = [];
+    page.on('dialog', (d) => { dialogs.push(d.message()); d.dismiss(); });
+
+    await page.goto('/');
+    await page.evaluate(() => {
+      tableau = [
+        [
+          { suit: '♠', rank: '2', value: 2, faceUp: true },
+          { suit: '♠', rank: 'A', value: 1, faceUp: true },
+        ],
+        [], [], [], [], [], [],
+      ];
+      foundations = [[], [], [], []];
+      hand = [null, null, null];
+      historyStack = [];
+      moveCount = 0;
+      undoCount = 0;
+      gameFinished = false;
+      runResultRecorded = false;
+      render();
+    });
+
+    // H triggers Hint
+    await page.keyboard.press('h');
+    expect(await page.locator('.card.hint-legal').count()).toBeGreaterThan(0);
+
+    // A triggers Auto (moves A♠ and 2♠ to foundation; triggers Out of Moves modal since board has no moves left)
+    await page.keyboard.press('a');
+    expect(await page.evaluate(() => foundations[0].length)).toBe(2);
+
+    // Ctrl+Z triggers Undo even from the Out of Moves modal (restores 2♠ back to tableau and closes modal)
+    await page.keyboard.press('Control+z');
+    expect(await page.evaluate(() => foundations[0].length)).toBe(1);
+    await expect(page.locator('#modalLose')).not.toHaveClass(/active/);
+
+    // Invalid import uses non-blocking toast instead of alert() and typing 'h'/'a' doesn't trigger shortcuts
+    await page.locator('#importBtn').click();
+    await page.locator('#importSaveData').fill('haha-invalid');
+    await page.locator('#modalImport button', { hasText: 'Import' }).click();
+    await expect(page.locator('#toastBanner')).toHaveClass(/toast-error/);
+    expect(dialogs).toEqual([]);
+  });
+
+  test('header link navigates via relative URL to Double Russian Reserve', async ({ page }) => {
+    await page.goto('/');
+    const href = await page.locator('a.header-link-btn', { hasText: 'Double Russian Reserve' }).getAttribute('href');
+    expect(href).toBe('double_russian_reserve.html');
+    await page.locator('a.header-link-btn', { hasText: 'Double Russian Reserve' }).click();
+    await expect(page).toHaveURL(/\/double_russian_reserve(\.html)?$/);
+    await expect(page.locator('#appVersion')).toHaveText('v0.1.5');
+  });
+});
+

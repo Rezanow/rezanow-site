@@ -527,10 +527,39 @@ function computeStats(history) {
   return { totalGames, winRate, currentStreak, bestStreak, avgMovesOnWins, avgTimeOnWins };
 }
 
+let toastTimeout = null;
+
+function showToast(message, variant = 'info') {
+  let toast = document.getElementById('toastBanner');
+  if (!toast) {
+    toast = document.createElement('div');
+    toast.id = 'toastBanner';
+    toast.className = 'toast';
+    toast.setAttribute('role', 'status');
+    toast.setAttribute('aria-live', 'polite');
+    toast.setAttribute('aria-atomic', 'true');
+    document.body.appendChild(toast);
+  }
+  toast.textContent = message;
+  toast.classList.toggle('toast-error', variant === 'error');
+  toast.classList.add('visible');
+  if (toastTimeout) clearTimeout(toastTimeout);
+  toastTimeout = setTimeout(() => {
+    toast.classList.remove('visible');
+    toastTimeout = null;
+  }, 3000);
+}
+
 function renderStatsModal() {
   const grid = document.getElementById('statsGrid');
   if (!grid) return;
-  const stats = computeStats(loadStatsHistory());
+  const allHistory = loadStatsHistory();
+  const filterEl = document.getElementById('statsVariantFilter');
+  const selectedVariant = filterEl ? filterEl.value : 'all';
+  const scopedHistory = selectedVariant && selectedVariant !== 'all'
+    ? allHistory.filter(g => g.variant === selectedVariant)
+    : allHistory;
+  const stats = computeStats(scopedHistory);
   grid.innerHTML = `
     <span>Total games</span><strong>${stats.totalGames}</strong>
     <span>Win rate</span><strong>${stats.winRate.toFixed(1)}%</strong>
@@ -551,7 +580,7 @@ function exportSave() {
   const gameState = buildSnapshotPayload([]);
 
   if (!isValidGameState(gameState)) {
-    alert("Unable to export: game state is invalid.");
+    showToast("Unable to export: game state is invalid.", "error");
     return;
   }
 
@@ -632,9 +661,9 @@ function importSave() {
 
     applyImportedSaveState(gameStateToImport);
     renderStatsModal();
-    alert("Save imported successfully (game only).");
+    showToast("Save imported successfully (game only).");
   } catch (e) {
-    alert("Invalid save data. Please check the code, try pasting again, or use the Copy button.");
+    showToast("Invalid save data. Please check the code and try again.", "error");
   }
 }
 
@@ -964,7 +993,7 @@ function showHint() {
 
   if (!legalMoves.length) {
     announceHint('No legal moves available.');
-    alert('No legal moves available.');
+    showToast('No legal moves available.');
     return;
   }
 
@@ -974,6 +1003,7 @@ function showHint() {
       if (!hand[h]) highlightHand(h, 'target');
     }
     announceHint('Only reserve-cell moves are available.');
+    showToast('Only reserve-cell moves are available.');
     return;
   }
 
@@ -1630,15 +1660,69 @@ document.getElementById("giveUpBtn").onclick = () => {
   });
   document.getElementById('modalLose').classList.add('active');
 };
+const resetStatsBtn = document.getElementById("resetStatsBtn");
+const statsVariantFilter = document.getElementById("statsVariantFilter");
+let resetStatsConfirmTimer = null;
+
+function clearResetStatsConfirmation() {
+  if (resetStatsConfirmTimer) {
+    clearTimeout(resetStatsConfirmTimer);
+    resetStatsConfirmTimer = null;
+  }
+  if (resetStatsBtn) {
+    delete resetStatsBtn.dataset.confirming;
+    resetStatsBtn.textContent = "Reset Stats";
+    resetStatsBtn.classList.remove("btn-danger");
+  }
+}
+
+function closeStatsModal() {
+  clearResetStatsConfirmation();
+  const statsModal = document.getElementById('modalStats');
+  if (statsModal) statsModal.classList.remove('active');
+}
+
 document.getElementById("statsBtn").onclick = () => {
+  clearResetStatsConfirmation();
   renderStatsModal();
   document.getElementById('modalStats').classList.add('active');
 };
-document.getElementById("closeStatsBtn").onclick = () => document.getElementById('modalStats').classList.remove('active');
-document.getElementById("resetStatsBtn").onclick = () => {
-  saveStatsHistory([]);
-  renderStatsModal();
-};
+document.getElementById("closeStatsBtn").onclick = closeStatsModal;
+if (statsVariantFilter) {
+  statsVariantFilter.addEventListener('change', () => {
+    clearResetStatsConfirmation();
+    renderStatsModal();
+  });
+}
+if (resetStatsBtn) {
+  resetStatsBtn.onclick = () => {
+    if (resetStatsBtn.dataset.confirming !== 'true') {
+      resetStatsBtn.dataset.confirming = 'true';
+      resetStatsBtn.textContent = "Confirm Reset?";
+      resetStatsBtn.classList.add("btn-danger");
+      if (resetStatsConfirmTimer) clearTimeout(resetStatsConfirmTimer);
+      resetStatsConfirmTimer = setTimeout(clearResetStatsConfirmation, 4000);
+      return;
+    }
+    saveStatsHistory([]);
+    clearResetStatsConfirmation();
+    renderStatsModal();
+    showToast("Stats cleared.");
+  };
+}
+
+[
+  ['modalStats', closeStatsModal],
+  ['modalExport', closeExportModal],
+  ['modalImport', closeImportModal]
+].forEach(([id, closer]) => {
+  const overlay = document.getElementById(id);
+  if (overlay) {
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) closer();
+    });
+  }
+});
 
 window.addEventListener('resize', scheduleFit, { passive: true });
 window.addEventListener('orientationchange', scheduleFit, { passive: true });
@@ -1716,10 +1800,94 @@ if (menuToggleBtn) {
   });
 }
 
+function isEditableTarget(target) {
+  if (!target) return false;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+}
+
+function hasAnyOpenModal() {
+  if (rulesModal && !rulesModal.classList.contains('hidden')) return true;
+  return !!document.querySelector('.modal-overlay.active');
+}
+
+const rulesBtn = document.getElementById('rulesBtn');
+const rulesModal = document.getElementById('rulesModal');
+const closeRulesBtn = document.getElementById('closeRulesBtn');
+
+if (rulesBtn && rulesModal) {
+  rulesBtn.addEventListener('click', () => rulesModal.classList.remove('hidden'));
+}
+if (closeRulesBtn && rulesModal) {
+  closeRulesBtn.addEventListener('click', () => rulesModal.classList.add('hidden'));
+}
+if (rulesModal) {
+  rulesModal.addEventListener('click', (e) => {
+    if (e.target === rulesModal) rulesModal.classList.add('hidden');
+  });
+}
+
 document.addEventListener('keydown', (event) => {
-  if (event.key !== 'Escape' || !mobileMenuQuery.matches || !headerEl?.classList.contains('menu-open')) return;
-  setMenuOpen(false);
-  menuToggleBtn?.focus();
+  if (event.key === 'Escape') {
+    if (rulesModal && !rulesModal.classList.contains('hidden')) {
+      rulesModal.classList.add('hidden');
+      return;
+    }
+    const statsModal = document.getElementById('modalStats');
+    if (statsModal?.classList.contains('active')) {
+      closeStatsModal();
+      return;
+    }
+    const exportModal = document.getElementById('modalExport');
+    if (exportModal?.classList.contains('active')) {
+      closeExportModal();
+      return;
+    }
+    const importModal = document.getElementById('modalImport');
+    if (importModal?.classList.contains('active')) {
+      closeImportModal();
+      return;
+    }
+    if (mobileMenuQuery.matches && headerEl?.classList.contains('menu-open')) {
+      setMenuOpen(false);
+      menuToggleBtn?.focus();
+      return;
+    }
+    if (selected) {
+      selected = null;
+      clearHints();
+      render();
+    } else {
+      clearHints();
+    }
+    return;
+  }
+
+  if (isEditableTarget(event.target)) return;
+
+  const key = event.key.toLowerCase();
+  const isUndoShortcut = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && key === 'z';
+  if (isUndoShortcut) {
+    const activeModals = Array.from(document.querySelectorAll('.modal-overlay.active'));
+    const rulesOpen = rulesModal && !rulesModal.classList.contains('hidden');
+    const onlyLoseModalOpen = !rulesOpen && activeModals.every(el => el.id === 'modalLose');
+    if (onlyLoseModalOpen) {
+      event.preventDefault();
+      undo();
+    }
+    return;
+  }
+
+  if (hasAnyOpenModal()) return;
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+  if (key === 'h') {
+    event.preventDefault();
+    showHint();
+  } else if (key === 'a') {
+    event.preventDefault();
+    autoPlay();
+  }
 });
 
 ['autoBtn', 'giveUpBtn'].forEach((id) => {
@@ -1746,19 +1914,3 @@ window.addEventListener('pagehide', () => {
   }
   persistGameState();
 });
-
-const rulesBtn = document.getElementById('rulesBtn');
-const rulesModal = document.getElementById('rulesModal');
-const closeRulesBtn = document.getElementById('closeRulesBtn');
-
-if (rulesBtn && rulesModal) {
-  rulesBtn.addEventListener('click', () => rulesModal.classList.remove('hidden'));
-}
-if (closeRulesBtn && rulesModal) {
-  closeRulesBtn.addEventListener('click', () => rulesModal.classList.add('hidden'));
-}
-if (rulesModal) {
-  rulesModal.addEventListener('click', (e) => {
-    if (e.target === rulesModal) rulesModal.classList.add('hidden');
-  });
-}
