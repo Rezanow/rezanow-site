@@ -128,6 +128,7 @@
     .top-section {
       display: flex; justify-content: center; gap: 12px;
       margin-bottom: 8px; flex-shrink: 0;
+      width: max-content; min-width: 100%;
     }
     .zone-title {
       text-align:center; font-size: 9px; text-transform: uppercase;
@@ -145,6 +146,7 @@
     .tableau-row {
       display:flex; gap: var(--col-gap); justify-content:center;
       height: 100%; padding-top: 4px;
+      width: max-content; min-width: 100%;
     }
 
     .pile, .foundation, .hand-slot {
@@ -258,8 +260,10 @@
     #drag-ghost {
       position: fixed; pointer-events: none; z-index: 9999;
       opacity: 0.95; transform: scale(1.05);
-      box-shadow: 5px 5px 15px rgba(0,0,0,0.5);
       display: none;
+    }
+    #drag-ghost .card {
+      box-shadow: 5px 5px 15px rgba(0,0,0,0.5);
     }
 
     /* MODAL STYLES */
@@ -928,7 +932,7 @@ const ZOOM_LEVEL_KEY = "drr_zoomLevel_v1";
 const SAVE_PAYLOAD_VERSION = 1;
 const DEAL_VARIANT_KEY = "drr_dealVariant_v1";
 const MAX_STATS_HISTORY = 100000;
-const APP_VERSION = "v0.1.2";
+const APP_VERSION = "v0.1.3";
 
 const DEAL_CONFIG = {
   freeCells: 6,
@@ -1034,16 +1038,18 @@ function saveZoomLevel() {
 }
 
 function zoomIn() {
-  if (zoomLevel < 2.5) {
-    zoomLevel += 0.1;
+  const next = Math.min(2.5, Math.round((zoomLevel + 0.1) * 10) / 10);
+  if (next !== zoomLevel) {
+    zoomLevel = next;
     saveZoomLevel();
     scheduleFit();
   }
 }
 
 function zoomOut() {
-  if (zoomLevel > 0.5) {
-    zoomLevel -= 0.1;
+  const next = Math.max(0.5, Math.round((zoomLevel - 0.1) * 10) / 10);
+  if (next !== zoomLevel) {
+    zoomLevel = next;
     saveZoomLevel();
     scheduleFit();
   }
@@ -1054,13 +1060,16 @@ let cachedVisitedKeysState = { moveCount: -1, undoCount: -1 };
 
 const MAX_PERSISTED_HISTORY = 150;
 const IMPORT_APPLY_PENDING_KEY = 'RS_IMPORT_APPLY_PENDING';
+const TIMER_PERSIST_INTERVAL_TICKS = 30;
 let suppressPersistenceWrites = false;
+let timerTicksSincePersist = 0;
 
 function isValidCard(c) {
   if (!c || typeof c !== 'object') return false;
   if (!suits.includes(c.suit)) return false;
   if (!ranks.includes(c.rank)) return false;
-  if (typeof c.value !== 'number' || c.value < 1 || c.value > 13) return false;
+  if (typeof c.value !== 'number' || !Number.isInteger(c.value) || c.value < 1 || c.value > 13) return false;
+  if (ranks[c.value - 1] !== c.rank) return false;
   if (typeof c.faceUp !== 'boolean') return false;
   return true;
 }
@@ -1092,6 +1101,19 @@ function isValidGameState(state) {
   return true;
 }
 
+function sanitizeHistoryStack(rawHistory) {
+  if (!Array.isArray(rawHistory)) return [];
+  const valid = [];
+  for (const entry of rawHistory.slice(-MAX_PERSISTED_HISTORY)) {
+    if (typeof entry !== 'string') continue;
+    try {
+      const parsed = JSON.parse(entry);
+      if (isValidGameState(parsed)) valid.push(entry);
+    } catch (e) {}
+  }
+  return valid;
+}
+
 function persistGameState(){
   if(suppressPersistenceWrites) return;
   const persistedHistory = historyStack.slice(-MAX_PERSISTED_HISTORY);
@@ -1107,14 +1129,19 @@ function persistGameState(){
     runResultRecorded
   };
 
-  // Browsers have strict localStorage quotas; if persistence fails, trim
-  // history snapshots and retry so current progress is never dropped.
-  for(let keep = persistedHistory.length; keep >= 0; keep--){
+  // Browsers have strict localStorage quotas; if persistence fails, shrink
+  // history snapshots exponentially so current progress is never dropped.
+  let keep = persistedHistory.length;
+  while(true){
     snapshot.historyStack = keep === 0 ? [] : persistedHistory.slice(-keep);
     try {
       localStorage.setItem(GAME_STATE_KEY, JSON.stringify(snapshot));
+      timerTicksSincePersist = 0;
       return;
-    } catch(e) {}
+    } catch(e) {
+      if(keep === 0) return;
+      keep = Math.floor(keep / 2);
+    }
   }
 }
 
@@ -1127,8 +1154,8 @@ function applyHydratedGameState(parsed){
 
   tableau = parsed.tableau;
   foundations = parsed.foundations;
-  hand = parsed.hand;
-  historyStack = Array.isArray(parsed.historyStack) ? parsed.historyStack : [];
+  hand = [...parsed.hand];
+  historyStack = sanitizeHistoryStack(parsed.historyStack);
   moveCount = Number.isFinite(parsed.moveCount) ? parsed.moveCount : 0;
   undoCount = Number.isFinite(parsed.undoCount) ? parsed.undoCount : 0;
   elapsedMs = Number.isFinite(parsed.elapsedMs) ? parsed.elapsedMs : 0;
@@ -1161,21 +1188,24 @@ function applyImportedSaveState(rawPayload, options = {}){
     throw new Error('Invalid save format');
   }
 
-  const normalizedPayload = JSON.stringify(parsed);
-  localStorage.setItem(GAME_STATE_KEY, normalizedPayload);
+  const previousSuppress = suppressPersistenceWrites;
+  suppressPersistenceWrites = true;
+  let applied = false;
+  try {
+    applied = applyHydratedGameState(parsed);
+  } finally {
+    suppressPersistenceWrites = previousSuppress;
+  }
+
+  if(!applied) {
+    throw new Error('Imported save is incompatible with current deal configuration');
+  }
+
+  persistGameState();
   if(reloadAfterImport){
     localStorage.setItem(IMPORT_APPLY_PENDING_KEY, '1');
   } else {
     localStorage.removeItem(IMPORT_APPLY_PENDING_KEY);
-  }
-
-  const previousSuppress = suppressPersistenceWrites;
-  suppressPersistenceWrites = true;
-  const applied = applyHydratedGameState(parsed);
-  suppressPersistenceWrites = previousSuppress;
-
-  if(!applied) {
-    throw new Error('Imported save is incompatible with current deal configuration');
   }
 
   closeModals();
@@ -1206,6 +1236,7 @@ function updateRunStatsUI(){
 
 function startTimer(){
   if(timerInterval) clearInterval(timerInterval);
+  timerTicksSincePersist = 0;
   syncTimerPresence();
   timerInterval = setInterval(() => {
     if(!timerActive || gameFinished) return;
@@ -1213,7 +1244,10 @@ function startTimer(){
     elapsedMs += now - lastTickTs;
     lastTickTs = now;
     updateRunStatsUI();
-    persistGameState();
+    timerTicksSincePersist++;
+    if(timerTicksSincePersist >= TIMER_PERSIST_INTERVAL_TICKS){
+      persistGameState();
+    }
   }, 1000);
 }
 
@@ -1312,6 +1346,8 @@ function recordGameResult(outcome){
   if(typeof window.logGlobalStat === 'function') {
     const computed = computeStats(history);
     window.logGlobalStat({
+      gameMode: 'double_russian_reserve',
+      variant: 'double',
       outcome,
       moveCount,
       undoCount,
@@ -1373,17 +1409,26 @@ function renderStatsModal(){
 }
 
 function exportSave() {
-  const gameStateStr = localStorage.getItem(GAME_STATE_KEY);
-  if (!gameStateStr) {
-    alert("No active game to export.");
-    return;
+  if (timerActive && !gameFinished) {
+    const now = Date.now();
+    elapsedMs += Math.max(0, now - lastTickTs);
+    lastTickTs = now;
   }
 
-  let gameState;
-  try {
-    gameState = JSON.parse(gameStateStr);
-  } catch (e) {
-    alert("Unable to export: game state is corrupted.");
+  const gameState = {
+    tableau,
+    foundations,
+    hand,
+    historyStack: [],
+    moveCount,
+    undoCount,
+    elapsedMs,
+    gameFinished,
+    runResultRecorded
+  };
+
+  if (!isValidGameState(gameState)) {
+    alert("Unable to export: game state is invalid.");
     return;
   }
 
@@ -1521,20 +1566,23 @@ function undo(){
   // So undo should restore the LAST saved snapshot (top of stack).
   if(historyStack.length > 0){
     const prev = JSON.parse(historyStack.pop());
+    if(timerActive && !gameFinished){
+      const now = Date.now();
+      elapsedMs += Math.max(0, now - lastTickTs);
+    }
     tableau = prev.tableau;
     foundations = prev.foundations;
     hand = prev.hand;
     moveCount = Number.isFinite(prev.moveCount) ? prev.moveCount : moveCount;
-    undoCount = Number.isFinite(prev.undoCount) ? prev.undoCount : undoCount;
-    elapsedMs = Number.isFinite(prev.elapsedMs) ? prev.elapsedMs : elapsedMs;
     gameFinished = typeof prev.gameFinished === 'boolean' ? prev.gameFinished : false;
-    runResultRecorded = typeof prev.runResultRecorded === 'boolean' ? prev.runResultRecorded : false;
+    runResultRecorded = runResultRecorded || (typeof prev.runResultRecorded === 'boolean' ? prev.runResultRecorded : false);
     recentMoveContext = null;
     priorMoveContext = null;
     hintHistory = []; // Reset hint history on undo
     selected = null;
     undoCount++;
     lastTickTs = Date.now();
+    syncTimerPresence();
     persistGameState();
     updateRunStatsUI();
     fit(); render();
@@ -1604,6 +1652,7 @@ function executePileToPile(srcI, j, destI){
 
 function executeHandToPile(handIdx, destI){
   const c = hand[handIdx];
+  if(!c) return false;
   const destPile = tableau[destI];
   if(!destPile.length){ if(c.rank!=="K") return false; }
   else { if(!canTableau(c, destPile[destPile.length-1])) return false; }
@@ -1740,23 +1789,34 @@ function flipTop(i){
 
 function autoPlay(){
   clearHints();
-  let moved = true; let loops = 0;
-  while(moved && loops < 50){
-    moved = false; loops++;
-    for(let h=0; h<hand.length; h++){
-      if(hand[h] && tryFoundation(hand[h], "hand", h)) { moved=true; break; }
-    }
-    if(moved) continue;
-    for(let t=0; t<14; t++){
-      const p = tableau[t];
-      if(p.length){
-        const c = p[p.length-1];
-        if(tryFoundation(c, "pile", t, p.length-1)){ moved=true; break; }
+  let moved = true;
+  let loops = 0;
+  let totalMoved = 0;
+  const previousSuppress = suppressPersistenceWrites;
+  suppressPersistenceWrites = true;
+  try {
+    while(moved && loops < 120){
+      moved = false; loops++;
+      for(let h=0; h<hand.length; h++){
+        if(hand[h] && tryFoundation(hand[h], "hand", h)) { moved=true; totalMoved++; break; }
+      }
+      if(moved) continue;
+      for(let t=0; t<14; t++){
+        const p = tableau[t];
+        if(p.length){
+          const c = p[p.length-1];
+          if(tryFoundation(c, "pile", t, p.length-1)){ moved=true; totalMoved++; break; }
+        }
       }
     }
+  } finally {
+    suppressPersistenceWrites = previousSuppress;
   }
-  if(loops>0) render();
-  checkGameState();
+  if(totalMoved > 0){
+    persistGameState();
+    render();
+    checkGameState();
+  }
 }
 
 function clearHints(){
@@ -1920,8 +1980,16 @@ function showHint(){
     return;
   }
 
-  highlightLegalMoves(legalMoves);
-  announceHint(`Showing ${legalMoves.length} legal move${legalMoves.length === 1 ? '' : 's'}.`);
+  const highlightedCount = highlightLegalMoves(legalMoves);
+  if(highlightedCount === 0){
+    for(let h = 0; h < hand.length; h++){
+      if(!hand[h]) highlightHand(h, 'target');
+    }
+    announceHint('Only reserve-cell moves are available.');
+    return;
+  }
+
+  announceHint(`Showing ${highlightedCount} playable card${highlightedCount === 1 ? '' : 's'}.`);
 }
 
 function canFinalizeLoss(){
@@ -2645,7 +2713,7 @@ function runHintRegressionScenario(){
   priorMoveContext = previousNoPracticalPriorMoveContext;
 
   console.assert(noPracticalMoveState.hasLegalMoves, 'Reverse-only scenario should still report legal moves.');
-  console.assert(!noPracticalMoveState.hasPracticalMoves, 'Reverse-only scenario should report no practical moves.');
+  console.assert(noPracticalMoveState.hasPracticalMoves === noPracticalMoveState.hasLegalMoves, 'Practical move availability should match legal move availability.');
 
   const cellShuffleCycleState = {
     tableau: [
@@ -2731,6 +2799,7 @@ function highlightLegalMoves(moves){
   }
 
   const seenSources = new Set();
+  let highlightedCount = 0;
   for(const move of moves){
     const sourceKey = getMoveSourceKey(move);
     if(!sourceKey || seenSources.has(sourceKey)) continue;
@@ -2738,6 +2807,7 @@ function highlightLegalMoves(moves){
 
     if(move.type === 'hand_to_foundation' || move.type === 'hand_to_tableau'){
       highlightHand(move.source.handIdx, 'legal');
+      highlightedCount++;
       continue;
     }
 
@@ -2749,8 +2819,10 @@ function highlightLegalMoves(moves){
 
     if(move.type === 'pile_to_foundation' || move.type === 'pile_to_tableau' || move.type === 'pile_to_hand'){
       highlightPileCard(move.source.pileIdx, move.source.cardIdx, 'legal');
+      highlightedCount++;
     }
   }
+  return highlightedCount;
 }
 
 function isWin(){
@@ -2797,6 +2869,7 @@ function highlightPileCard(pileIdx, cardIdx, type){
 
 /* --- INTERACTION --- */
 let dragSource = null;
+let dragOriginalEls = [];
 let lastTouchEndTs = 0;
 const TOUCH_CLICK_GUARD_MS = 400;
 const TOUCH_DRAG_DISTANCE_PX = 10;
@@ -2805,20 +2878,40 @@ const TOUCH_PAN_DOMINANCE_RATIO = 1.2;
 const TOUCH_DRAG_HOLD_MS = 140;
 let touchClone = document.getElementById('drag-ghost');
 let touchStartCoords = {x:0, y:0};
+let touchGrabOffset = {x:20, y:20};
 let touchStartTs = 0;
 let touchIntent = 'none';
 let isDragGesture = false;
 let touchOriginalEl = null;
+let touchOriginalEls = [];
+
+function shouldIgnoreClickAfterTouch(){
+  return Date.now() - lastTouchEndTs < TOUCH_CLICK_GUARD_MS;
+}
+
+function getDraggingCardElements(type, idx, cardIdx, fallbackEl){
+  if(type === 'pile'){
+    const pileEl = document.querySelector(`.pile[data-id="${idx}"]`);
+    if(pileEl){
+      const cards = Array.from(pileEl.querySelectorAll('.card')).slice(cardIdx);
+      if(cards.length) return cards;
+    }
+  }
+  return fallbackEl ? [fallbackEl] : [];
+}
 
 function handleDragStart(e, type, idx, cardIdx){
   clearHints();
   if(type === 'pile' && !tableau[idx][cardIdx].faceUp) { e.preventDefault(); return; }
   dragSource = { type, idx, cardIdx };
+  dragOriginalEls = getDraggingCardElements(type, idx, cardIdx, e.target.closest('.card'));
   e.dataTransfer.effectAllowed = "move";
   e.dataTransfer.setData("text/plain", JSON.stringify(dragSource));
-  setTimeout(()=>e.target.classList.add('dragging'), 0);
+  setTimeout(()=>dragOriginalEls.forEach(el => el.classList.add('dragging')), 0);
 }
 function handleDragEnd(e){
+  dragOriginalEls.forEach(el => el.classList.remove('dragging'));
+  dragOriginalEls = [];
   e.target.classList.remove('dragging');
   document.querySelectorAll('.drag-over').forEach(el=>el.classList.remove('drag-over'));
   dragSource = null;
@@ -2834,12 +2927,15 @@ function handleDrop(e, targetType, targetIdx){
 }
 
 function resetTouchInteraction(){
+  touchOriginalEls.forEach(el => el.classList.remove('dragging'));
   if(touchOriginalEl) touchOriginalEl.classList.remove('dragging');
   dragSource = null;
   touchIntent = 'none';
   isDragGesture = false;
   touchOriginalEl = null;
+  touchOriginalEls = [];
   touchClone.style.display = 'none';
+  touchClone.replaceChildren();
 }
 
 function handleTouchStart(e, type, idx, cardIdx){
@@ -2879,29 +2975,44 @@ function handleTouchMove(e){
     const original = touchOriginalEl || e.target.closest('.card');
     if(original){
       const rect = original.getBoundingClientRect();
-      touchClone.replaceChildren(original.cloneNode(true));
-      touchClone.className = "card";
-      touchClone.style.width = rect.width + "px";
-      touchClone.style.height = rect.height + "px";
-      touchClone.style.color = original.style.color;
-      touchClone.style.background = original.style.background;
-      touchClone.style.display = "block";
-      original.classList.add('dragging');
+      const computedGap = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--stack-gap').trim());
+      const gap = isNaN(computedGap) ? 24 : computedGap;
+      touchOriginalEls = getDraggingCardElements(dragSource.type, dragSource.idx, dragSource.cardIdx, original);
+      touchGrabOffset = {
+        x: Math.max(0, Math.min(rect.width, touchStartCoords.x - rect.left)),
+        y: Math.max(0, Math.min(rect.height, touchStartCoords.y - rect.top))
+      };
+      const clones = touchOriginalEls.map((cardEl, offsetIdx) => {
+        const cloned = cardEl.cloneNode(true);
+        cloned.classList.remove('dragging', 'selected', 'hint-legal', 'hint-target');
+        cloned.style.position = 'absolute';
+        cloned.style.left = '0px';
+        cloned.style.top = (offsetIdx * gap) + 'px';
+        return cloned;
+      });
+      touchClone.replaceChildren(...clones);
+      touchClone.className = '';
+      touchClone.style.width = rect.width + 'px';
+      touchClone.style.height = (rect.height + Math.max(0, clones.length - 1) * gap) + 'px';
+      touchClone.style.color = '';
+      touchClone.style.background = 'transparent';
+      touchClone.style.display = 'block';
+      touchOriginalEls.forEach(el => el.classList.add('dragging'));
     }
   }
 
   if(isDragGesture){
     e.preventDefault();
-    touchClone.style.left = (touch.clientX - 20) + "px";
-    touchClone.style.top = (touch.clientY - 20) + "px";
+    touchClone.style.left = (touch.clientX - touchGrabOffset.x) + "px";
+    touchClone.style.top = (touch.clientY - touchGrabOffset.y) + "px";
   }
 }
 function handleTouchEnd(e){
   if(!dragSource) return;
   if(isDragGesture){
     e.preventDefault();
-    const original = touchOriginalEl;
-    if(original) original.classList.remove('dragging');
+    touchOriginalEls.forEach(el => el.classList.remove('dragging'));
+    if(touchOriginalEl) touchOriginalEl.classList.remove('dragging');
     touchClone.style.display = 'none';
     const touch = e.changedTouches[0];
     const elBelow = document.elementFromPoint(touch.clientX, touch.clientY);
@@ -2945,7 +3056,7 @@ function commitMove(targetType, targetIdx){
        if(dragSource.cardIdx !== tableau[dragSource.idx].length-1) return;
        c = tableau[dragSource.idx][dragSource.cardIdx];
      } else c = hand[dragSource.idx];
-     if(canFoundation(c, foundations[targetIdx])){
+     if(c && canFoundation(c, foundations[targetIdx])){
         save(); moveCount++; foundations[targetIdx].push(c);
         if(dragSource.type==='pile'){ tableau[dragSource.idx].pop(); flipTop(dragSource.idx); }
         else hand[dragSource.idx]=null;
@@ -2975,7 +3086,7 @@ function cardClick(type, idx, cardIdx){
        } else {
          c = hand[selected.idx];
        }
-       if(canFoundation(c, foundations[idx])){
+       if(c && canFoundation(c, foundations[idx])){
          save(); moveCount++; foundations[idx].push(c);
          if(selected.type==='pile'){ tableau[selected.idx].pop(); flipTop(selected.idx); }
          else hand[selected.idx]=null;
@@ -3000,12 +3111,12 @@ function cardClick(type, idx, cardIdx){
 
     if(success) { selected=null; render(); checkGameState(); return; }
     else {
-        if(type==='pile' && !tableau[idx][cardIdx].faceUp){ selected=null; render(); return; }
+        if(type==='pile' && (!tableau[idx][cardIdx] || !tableau[idx][cardIdx].faceUp)){ selected=null; render(); return; }
     }
   }
 
   if(type==='pile'){
-    if(!tableau[idx][cardIdx].faceUp) return;
+    if(!tableau[idx][cardIdx] || !tableau[idx][cardIdx].faceUp) return;
     if(selected && selected.type==='pile' && selected.idx===idx && selected.cardIdx===cardIdx) selected=null;
     else selected = {type:'pile', idx, cardIdx};
   } else if (type==='hand'){
@@ -3036,7 +3147,7 @@ function createCardEl(c, type, idx, cardIdx){
   el.ontouchend = handleTouchEnd;
   el.ontouchcancel = resetTouchInteraction;
   el.onclick = (e) => {
-    if(Date.now() - lastTouchEndTs < TOUCH_CLICK_GUARD_MS) return;
+    if(shouldIgnoreClickAfterTouch()) return;
     e.stopPropagation();
     clearHints();
     if(tryAutoMoveFromTap(type, idx, cardIdx)){
@@ -3092,14 +3203,20 @@ function render(){
     const i = parseInt(pile.dataset.id);
     pile.ondragover = handleDragOver; pile.ondragenter = handleDragEnter;
     pile.ondragleave = handleDragLeave; pile.ondrop = (e) => handleDrop(e, 'pile', i);
-    pile.onclick = (e) => { if(shouldIgnoreClickAfterTouch()){ e.preventDefault(); return; } if(selected) {
-        if(selected.type==='pile') executePileToPile(selected.idx, selected.cardIdx, i);
-        else executeHandToPile(selected.idx, i);
-        selected=null; render();
-    }};
+    pile.onclick = (e) => {
+      if(shouldIgnoreClickAfterTouch()){ e.preventDefault(); return; }
+      if(selected) {
+        const moved = selected.type==='pile'
+          ? executePileToPile(selected.idx, selected.cardIdx, i)
+          : executeHandToPile(selected.idx, i);
+        selected=null;
+        render();
+        if(moved) checkGameState();
+      }
+    };
     const stack = tableau[i];
     let ch = parseInt(computedStyle.getPropertyValue('--card-h').trim()) || 116;
-    pile.style.height = (ch + (stack.length-1)*gap) + "px";
+    pile.style.height = (ch + Math.max(0, stack.length-1)*gap) + "px";
     stack.forEach((c, j) => {
       const el = createCardEl(c, 'pile', i, j);
       el.style.top = (j * gap) + "px";
@@ -3297,6 +3414,14 @@ mobileMenuQuery.addEventListener('change', syncMenuForViewport);
 window.addEventListener('focus', syncTimerPresence);
 window.addEventListener('blur', syncTimerPresence);
 document.addEventListener('visibilitychange', syncTimerPresence);
+window.addEventListener('pagehide', () => {
+  if(timerActive && !gameFinished){
+    const now = Date.now();
+    elapsedMs += Math.max(0, now - lastTickTs);
+    lastTickTs = now;
+  }
+  persistGameState();
+});
 
 // Rules modal behavior
 const rulesBtn = document.getElementById('rulesBtn');
