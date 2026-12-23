@@ -1,4 +1,6 @@
 node_modules/
-node_modules/
+build/
+test-results/
+playwright-report/
 test-zindex.js
 zindex-test.png
