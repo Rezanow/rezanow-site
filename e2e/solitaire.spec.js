@@ -17,7 +17,7 @@ test.describe('Russian Reserve regression tests', () => {
     });
 
     await page.goto('/');
-    await expect(page.locator('#appVersion')).toHaveText('v0.2.41');
+    await expect(page.locator('#appVersion')).toHaveText('v0.2.42');
     const dealSummary = await page.evaluate(() => ({
       totalCards: tableau.reduce((n, p) => n + p.length, 0) + hand.filter(Boolean).length + foundations.reduce((n, p) => n + p.length, 0),
       cardWidth: parseFloat(getComputedStyle(document.querySelector('.card')).width),
@@ -338,7 +338,7 @@ test.describe('Double Russian Reserve regression tests', () => {
     });
 
     await page.goto('/double_russian_reserve.html');
-    await expect(page.locator('#appVersion')).toHaveText('v0.1.5');
+    await expect(page.locator('#appVersion')).toHaveText('v0.1.6');
     const dealSummary = await page.evaluate(() => ({
       totalCards: tableau.reduce((n, p) => n + p.length, 0) + hand.filter(Boolean).length + foundations.reduce((n, p) => n + p.length, 0),
       cardWidth: parseFloat(getComputedStyle(document.querySelector('.card')).width),
@@ -388,22 +388,27 @@ test.describe('Double Russian Reserve regression tests', () => {
 });
 
 test.describe('UX polish features', () => {
-  test('Reset Stats requires two-step confirmation and filters stats per variant', async ({ page }) => {
+  test('Reset Stats requires two-step confirmation and filters stats per variant (including legacy 3-cell records)', async ({ page }) => {
     await page.goto('/');
     await page.evaluate(() => {
       localStorage.setItem(STATS_HISTORY_KEY, JSON.stringify([
         { outcome: 'win', moveCount: 30, undoCount: 0, elapsedMs: 12000, finishedAt: 1700000001000, variant: 'cells3' },
         { outcome: 'loss', moveCount: 20, undoCount: 1, elapsedMs: 8000, finishedAt: 1700000002000, variant: 'cells0' },
         { outcome: 'win', moveCount: 25, undoCount: 0, elapsedMs: 10000, finishedAt: 1700000003000, variant: 'cells3' },
+        // Legacy record from before variants were stored should map to default (cells3)
+        { outcome: 'win', moveCount: 28, undoCount: 0, elapsedMs: 11000, finishedAt: 1700000004000 },
       ]));
     });
 
     await page.locator('#statsBtn').click();
     await expect(page.locator('#modalStats')).toHaveClass(/active/);
-    await expect(page.locator('#statsGrid strong').first()).toHaveText('3');
+    await expect(page.locator('#statsGrid strong').first()).toHaveText('4');
+    await expect(page.locator('#statsVariantFilter option[value="all"]')).toHaveText('All Variants (4)');
+    await expect(page.locator('#statsVariantFilter option[value="cells3"]')).toHaveText('3 Free Cells (3)');
+    await expect(page.locator('#statsVariantFilter option[value="cells0"]')).toHaveText('0 Free Cells (1)');
 
     await page.locator('#statsVariantFilter').selectOption('cells3');
-    await expect(page.locator('#statsGrid strong').first()).toHaveText('2');
+    await expect(page.locator('#statsGrid strong').first()).toHaveText('3');
     await expect(page.locator('#statsGrid strong').nth(1)).toHaveText('100.0%');
 
     await page.locator('#statsVariantFilter').selectOption('cells0');
@@ -413,7 +418,7 @@ test.describe('UX polish features', () => {
     // First click arms confirmation without wiping stats
     await page.locator('#resetStatsBtn').click();
     await expect(page.locator('#resetStatsBtn')).toHaveText('Confirm Reset?');
-    expect(await page.evaluate(() => loadStatsHistory().length)).toBe(3);
+    expect(await page.evaluate(() => loadStatsHistory().length)).toBe(4);
 
     // Second click actually wipes stats and shows non-blocking toast
     await page.locator('#resetStatsBtn').click();
@@ -497,7 +502,7 @@ test.describe('UX polish features', () => {
     expect(href).toBe('double_russian_reserve.html');
     await page.locator('a.header-link-btn', { hasText: 'Double Russian Reserve' }).click();
     await expect(page).toHaveURL(/\/double_russian_reserve(\.html)?$/);
-    await expect(page.locator('#appVersion')).toHaveText('v0.1.5');
+    await expect(page.locator('#appVersion')).toHaveText('v0.1.6');
   });
 });
 

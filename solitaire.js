@@ -462,6 +462,13 @@ function sanitizeStatsHistory(statsHistory) {
   return statsHistory.filter(isValidStatsRecord);
 }
 
+function getRecordVariant(record) {
+  if (record && typeof record.variant === 'string' && record.variant.trim()) {
+    return record.variant;
+  }
+  return DEFAULT_DEAL_VARIANT_KEY;
+}
+
 function recordGameResult(outcome) {
   if (gameFinished || runResultRecorded) return;
   syncTimerPresence();
@@ -476,7 +483,7 @@ function recordGameResult(outcome) {
 
   if (typeof window.logGlobalStat === 'function') {
     const statsScope = HAS_DEAL_VARIANTS
-      ? history.filter(g => g.variant === currentDealVariantKey || !g.variant)
+      ? history.filter(g => getRecordVariant(g) === currentDealVariantKey)
       : history;
     const computed = computeStats(statsScope);
     window.logGlobalStat({
@@ -550,14 +557,32 @@ function showToast(message, variant = 'info') {
   }, 3000);
 }
 
+function updateStatsVariantFilterCounts(allHistory) {
+  const filterEl = document.getElementById('statsVariantFilter');
+  if (!filterEl) return;
+  const counts = {};
+  for (const game of allHistory) {
+    const key = getRecordVariant(game);
+    counts[key] = (counts[key] || 0) + 1;
+  }
+  for (const opt of filterEl.options) {
+    if (!opt.dataset.baseLabel) {
+      opt.dataset.baseLabel = opt.textContent.replace(/\s*\(\d+\)$/, '');
+    }
+    const count = opt.value === 'all' ? allHistory.length : (counts[opt.value] || 0);
+    opt.textContent = `${opt.dataset.baseLabel} (${count})`;
+  }
+}
+
 function renderStatsModal() {
   const grid = document.getElementById('statsGrid');
   if (!grid) return;
   const allHistory = loadStatsHistory();
+  updateStatsVariantFilterCounts(allHistory);
   const filterEl = document.getElementById('statsVariantFilter');
   const selectedVariant = filterEl ? filterEl.value : 'all';
   const scopedHistory = selectedVariant && selectedVariant !== 'all'
-    ? allHistory.filter(g => g.variant === selectedVariant)
+    ? allHistory.filter(g => getRecordVariant(g) === selectedVariant)
     : allHistory;
   const stats = computeStats(scopedHistory);
   grid.innerHTML = `
@@ -1689,10 +1714,12 @@ document.getElementById("statsBtn").onclick = () => {
 };
 document.getElementById("closeStatsBtn").onclick = closeStatsModal;
 if (statsVariantFilter) {
-  statsVariantFilter.addEventListener('change', () => {
+  const onStatsFilterChange = () => {
     clearResetStatsConfirmation();
     renderStatsModal();
-  });
+  };
+  statsVariantFilter.addEventListener('change', onStatsFilterChange);
+  statsVariantFilter.addEventListener('input', onStatsFilterChange);
 }
 if (resetStatsBtn) {
   resetStatsBtn.onclick = () => {
