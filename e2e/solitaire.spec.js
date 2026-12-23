@@ -17,7 +17,7 @@ test.describe('Russian Reserve regression tests', () => {
     });
 
     await page.goto('/');
-    await expect(page.locator('#appVersion')).toHaveText('v0.2.42');
+    await expect(page.locator('#appVersion')).toHaveText('v0.2.43');
     const dealSummary = await page.evaluate(() => ({
       totalCards: tableau.reduce((n, p) => n + p.length, 0) + hand.filter(Boolean).length + foundations.reduce((n, p) => n + p.length, 0),
       cardWidth: parseFloat(getComputedStyle(document.querySelector('.card')).width),
@@ -338,7 +338,7 @@ test.describe('Double Russian Reserve regression tests', () => {
     });
 
     await page.goto('/double_russian_reserve.html');
-    await expect(page.locator('#appVersion')).toHaveText('v0.1.6');
+    await expect(page.locator('#appVersion')).toHaveText('v0.1.7');
     const dealSummary = await page.evaluate(() => ({
       totalCards: tableau.reduce((n, p) => n + p.length, 0) + hand.filter(Boolean).length + foundations.reduce((n, p) => n + p.length, 0),
       cardWidth: parseFloat(getComputedStyle(document.querySelector('.card')).width),
@@ -502,7 +502,87 @@ test.describe('UX polish features', () => {
     expect(href).toBe('double_russian_reserve.html');
     await page.locator('a.header-link-btn', { hasText: 'Double Russian Reserve' }).click();
     await expect(page).toHaveURL(/\/double_russian_reserve(\.html)?$/);
-    await expect(page.locator('#appVersion')).toHaveText('v0.1.6');
+    await expect(page.locator('#appVersion')).toHaveText('v0.1.7');
   });
 });
+
+test.describe('Restart Deal & Seeded Deals', () => {
+  test('URL seed loads deterministic deal + variant, resumes on reload, and Restart Deal replays exact board', async ({ page }) => {
+    await page.goto('/?deal=4829173&variant=cells2');
+    await expect(page.locator('#dealSeedStat')).toHaveText('Deal: #4829173');
+    expect(await page.evaluate(() => currentDealVariantKey)).toBe('cells2');
+
+    const initialBoard = await page.evaluate(() => JSON.stringify({ tableau, hand, foundations }));
+
+    // Make a legal move (move a card from a pile to an empty reserve cell if any, or clear a cell then move)
+    await page.evaluate(() => {
+      // Simulate a move so board + moveCount change
+      const movedCard = tableau[0].pop();
+      hand[0] = movedCard;
+      moveCount = 3;
+      persistGameState();
+      render();
+    });
+    const afterMoveBoard = await page.evaluate(() => JSON.stringify({ tableau, hand, foundations }));
+    expect(afterMoveBoard).not.toBe(initialBoard);
+
+    // Reloading the exact same ?deal=... URL resumes in-progress game rather than wiping it
+    await page.reload();
+    expect(await page.evaluate(() => moveCount)).toBe(3);
+    expect(await page.evaluate(() => JSON.stringify({ tableau, hand, foundations }))).toBe(afterMoveBoard);
+
+    // Clicking Restart Deal replays the exact initial shuffle for Deal #4829173
+    await page.locator('#restartBtn').click();
+    expect(await page.evaluate(() => moveCount)).toBe(0);
+    expect(await page.evaluate(() => currentSeed)).toBe('4829173');
+    expect(await page.evaluate(() => JSON.stringify({ tableau, hand, foundations }))).toBe(initialBoard);
+    await expect(page.locator('#toastBanner')).toHaveText('Restarted Deal #4829173.');
+  });
+
+  test('Deal & Seed modal loads custom seeds deterministically and closes with Escape', async ({ page }) => {
+    await page.goto('/');
+    await page.locator('#dealSeedStat').click();
+    await expect(page.locator('#modalDeal')).toHaveClass(/active/);
+
+    // Enter a custom seed and press Enter
+    await page.locator('#customDealSeedInput').fill('daily-2026');
+    await page.locator('#customDealSeedInput').press('Enter');
+
+    await expect(page.locator('#modalDeal')).not.toHaveClass(/active/);
+    await expect(page.locator('#dealSeedStat')).toHaveText('Deal: #daily-2026');
+    const firstDeal = await page.evaluate(() => JSON.stringify({ tableau, hand }));
+
+    // Deal a different random game, then reload the same custom seed via modal
+    await page.evaluate(() => start());
+    expect(await page.evaluate(() => currentSeed)).not.toBe('daily-2026');
+
+    await page.locator('#dealSeedStat').click();
+    await page.locator('#customDealSeedInput').fill('#daily-2026');
+    await page.locator('#modalDeal button', { hasText: 'Play Deal' }).click();
+    expect(await page.evaluate(() => JSON.stringify({ tableau, hand }))).toBe(firstDeal);
+
+    // Escape closes the Deal modal
+    await page.locator('#dealSeedStat').click();
+    await expect(page.locator('#modalDeal')).toHaveClass(/active/);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#modalDeal')).not.toHaveClass(/active/);
+  });
+
+  test('Double Russian Reserve supports deterministic URL seeds and Restart Deal', async ({ page }) => {
+    await page.goto('/double_russian_reserve?deal=double42');
+    await expect(page.locator('#dealSeedStat')).toHaveText('Deal: #double42');
+
+    const initialBoard = await page.evaluate(() => JSON.stringify({ tableau, hand }));
+    await page.evaluate(() => {
+      tableau[0].pop();
+      moveCount = 2;
+      render();
+    });
+
+    await page.locator('#restartBtn').click();
+    expect(await page.evaluate(() => moveCount)).toBe(0);
+    expect(await page.evaluate(() => JSON.stringify({ tableau, hand }))).toBe(initialBoard);
+  });
+});
+
 
