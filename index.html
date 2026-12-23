@@ -108,7 +108,9 @@
     <div class="modal-box">
       <h2>Victory!</h2>
       <p>You have conquered the cards.</p>
+      <p class="modal-deal-info">Deal: <span class="deal-seed-badge" id="winDealSeedText">#—</span></p>
       <div class="modal-actions">
+        <button class="share-deal-btn" onclick="copyDealLink()">Copy Share Link</button>
         <button onclick="start()">Play Again</button>
       </div>
     </div>
@@ -118,9 +120,11 @@
     <div class="modal-box">
       <h2 id="modalLoseTitle" style="color:#b71c1c">Out of Moves</h2>
       <p id="modalLoseMessage">The cards have won this round.</p>
+      <p class="modal-deal-info">Deal: <span class="deal-seed-badge" id="loseDealSeedText">#—</span></p>
       <div class="modal-actions">
         <button onclick="undo()">Undo</button>
         <button onclick="restartDeal()">Restart Deal</button>
+        <button class="share-deal-btn" onclick="copyDealLink()">Copy Share Link</button>
         <button onclick="start()">New Game</button>
       </div>
     </div>

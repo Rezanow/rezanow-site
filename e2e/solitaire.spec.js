@@ -510,6 +510,10 @@ test.describe('Restart Deal & Seeded Deals', () => {
   test('URL seed loads deterministic deal + variant, resumes on reload, and Restart Deal replays exact board', async ({ page }) => {
     await page.goto('/?deal=4829173&variant=cells2');
     await expect(page.locator('#dealSeedStat')).toHaveText('Deal: #4829173');
+    await expect(page.locator('#winDealSeedText')).toHaveText('#4829173');
+    await expect(page.locator('#loseDealSeedText')).toHaveText('#4829173');
+    await expect(page.locator('#modalWin .share-deal-btn')).toBeEnabled();
+    await expect(page.locator('#modalLose .share-deal-btn')).toBeEnabled();
     expect(await page.evaluate(() => currentDealVariantKey)).toBe('cells2');
 
     const initialBoard = await page.evaluate(() => JSON.stringify({ tableau, hand, foundations }));

@@ -414,6 +414,15 @@ function updateRunStatsUI() {
   if (timeEl) timeEl.textContent = `Time: ${formatDuration(elapsedMs)}`;
   if (undoEl) undoEl.textContent = `Undos: ${undoCount}`;
   if (dealEl) dealEl.textContent = currentSeed ? `Deal: #${currentSeed}` : 'Deal: Custom';
+
+  const seedLabel = currentSeed ? `#${currentSeed}` : 'Legacy Save';
+  const winDealEl = document.getElementById('winDealSeedText');
+  const loseDealEl = document.getElementById('loseDealSeedText');
+  if (winDealEl) winDealEl.textContent = seedLabel;
+  if (loseDealEl) loseDealEl.textContent = seedLabel;
+  document.querySelectorAll('.share-deal-btn').forEach(btn => {
+    btn.disabled = !currentSeed;
+  });
 }
 
 function startTimer() {

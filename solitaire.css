@@ -824,5 +824,13 @@ body.suit-style-cb-corners {
   opacity: 0.5;
   cursor: not-allowed;
 }
+.modal-deal-info {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 10px 0 4px;
+  font-size: 13px;
+}
 
 
