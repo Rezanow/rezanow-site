@@ -1,0 +1,376 @@
+const { test, expect } = require('@playwright/test');
+
+const card = (suit, rank, faceUp = true) => {
+  const ranks = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+  return { suit, rank, value: ranks.indexOf(rank) + 1, faceUp };
+};
+
+test.describe('Russian Reserve regression tests', () => {
+  test('loads cleanly with no page errors or failed debug assertions', async ({ page }) => {
+    const errors = [];
+    const assertionFailures = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+    page.on('console', (msg) => {
+      if (msg.type() === 'assert' || msg.text().includes('Assertion failed')) {
+        assertionFailures.push(msg.text());
+      }
+    });
+
+    await page.goto('/');
+    await expect(page.locator('#appVersion')).toHaveText('v0.2.39');
+    expect(errors).toEqual([]);
+    expect(assertionFailures).toEqual([]);
+  });
+
+  test('clicking empty reserve cells, foundations, and tableau columns works without ReferenceError', async ({ page }) => {
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    await page.goto('/');
+    await page.evaluate(() => {
+      tableau = [
+        [card('♠', 'K')],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+      ];
+      foundations = [[], [], [], []];
+      hand = [null, null, null];
+      selected = { type: 'pile', idx: 0, cardIdx: 0 };
+      render();
+
+      function card(suit, rank, faceUp = true) {
+        return { suit, rank, value: ranks.indexOf(rank) + 1, faceUp };
+      }
+    });
+
+    // Click empty foundation (not legal for K, should not throw)
+    await page.locator('.foundation[data-id="0"]').click();
+    expect(errors).toEqual([]);
+
+    // Re-select King and click empty tableau pile 1
+    await page.evaluate(() => {
+      selected = { type: 'pile', idx: 0, cardIdx: 0 };
+      render();
+    });
+    await page.locator('.pile[data-id="1"]').click();
+    expect(errors).toEqual([]);
+
+    const movedToPile1 = await page.evaluate(() => tableau[1].length === 1 && tableau[1][0].rank === 'K');
+    expect(movedToPile1).toBe(true);
+
+    // Click empty reserve cell with selected top card
+    await page.evaluate(() => {
+      selected = { type: 'pile', idx: 1, cardIdx: 0 };
+      render();
+    });
+    await page.locator('.hand-slot[data-id="0"]').click();
+    expect(errors).toEqual([]);
+
+    const movedToCell0 = await page.evaluate(() => hand[0] && hand[0].rank === 'K');
+    expect(movedToCell0).toBe(true);
+  });
+
+  test('autoPlay completes an entire 52-card game in one click', async ({ page }) => {
+    await page.goto('/');
+    await page.evaluate(() => {
+      tableau = [[], [], [], [], [], [], []];
+      foundations = [[], [], [], []];
+      hand = [null, null, null];
+      const allSuits = ['♠', '♥', '♦', '♣'];
+      // Stack each suit K down to A so every top card is playable to foundation in sequence
+      for (let s = 0; s < 4; s++) {
+        for (let r = 12; r >= 0; r--) {
+          tableau[s].push({ suit: allSuits[s], rank: ranks[r], value: r + 1, faceUp: true });
+        }
+      }
+      gameFinished = false;
+      runResultRecorded = false;
+      render();
+    });
+
+    await page.locator('#autoBtn').click();
+
+    const won = await page.evaluate(() => isWin());
+    expect(won).toBe(true);
+    await expect(page.locator('#modalWin')).toHaveClass(/active/);
+  });
+
+  test('undo keeps undoCount monotonic, preserves elapsedMs, and prevents duplicate loss logging', async ({ page }) => {
+    await page.goto('/');
+    await page.evaluate(() => {
+      localStorage.removeItem(STATS_HISTORY_KEY);
+      tableau = [
+        [
+          { suit: '♠', rank: '5', value: 5, faceUp: true },
+          { suit: '♠', rank: '4', value: 4, faceUp: true },
+          { suit: '♠', rank: '3', value: 3, faceUp: true },
+        ],
+        [], [], [], [], [], [],
+      ];
+      foundations = [[], [], [], []];
+      hand = [null, null, null];
+      historyStack = [];
+      moveCount = 0;
+      undoCount = 0;
+      elapsedMs = 5000;
+      gameFinished = false;
+      runResultRecorded = false;
+      render();
+
+      executePileToHand(0, 0);
+      elapsedMs = 9000;
+      executePileToHand(0, 1);
+      elapsedMs = 12000;
+      executePileToHand(0, 2);
+      elapsedMs = 15000;
+    });
+
+    await page.locator('#undoBtn').click();
+    await page.locator('#undoBtn').click();
+    await page.locator('#undoBtn').click();
+
+    const afterUndos = await page.evaluate(() => ({ undoCount, elapsedMs, moveCount }));
+    expect(afterUndos.undoCount).toBe(3);
+    expect(afterUndos.elapsedMs).toBeGreaterThanOrEqual(15000);
+    expect(afterUndos.moveCount).toBe(0);
+
+    // Give Up -> Undo -> Give Up should only record one loss
+    await page.evaluate(() => {
+      executePileToHand(0, 0);
+      render();
+    });
+    await page.locator('#giveUpBtn').click();
+    await page.locator('#modalLose button', { hasText: 'Undo' }).click();
+    await page.locator('#giveUpBtn').click();
+
+    const statsLen = await page.evaluate(() => loadStatsHistory().length);
+    expect(statsLen).toBe(1);
+  });
+
+  test('switching Free Cells variant mid-game attributes abandoned loss to previous variant', async ({ page }) => {
+    await page.goto('/');
+    await page.evaluate(() => {
+      localStorage.removeItem(STATS_HISTORY_KEY);
+      applyDealVariant('cells3');
+      start();
+      moveCount = 2;
+      gameFinished = false;
+      runResultRecorded = false;
+    });
+
+    await page.locator('#dealVariantSelect').selectOption('cells1');
+
+    const recorded = await page.evaluate(() => loadStatsHistory());
+    expect(recorded.length).toBe(1);
+    expect(recorded[0].outcome).toBe('loss');
+    expect(recorded[0].variant).toBe('cells3');
+  });
+
+  test('zoom controls clamp cleanly without floating-point drift across reloads', async ({ page }) => {
+    await page.goto('/');
+    await page.evaluate(() => {
+      zoomLevel = 1.0;
+      for (let i = 0; i < 10; i++) zoomOut();
+    });
+    const minZoom = await page.evaluate(() => ({
+      zoomLevel,
+      stored: localStorage.getItem(ZOOM_LEVEL_KEY),
+    }));
+    expect(minZoom.zoomLevel).toBe(0.5);
+    expect(minZoom.stored).toBe('0.5');
+
+    await page.reload();
+    expect(await page.evaluate(() => zoomLevel)).toBe(0.5);
+
+    await page.evaluate(() => {
+      for (let i = 0; i < 30; i++) zoomIn();
+    });
+    const maxZoom = await page.evaluate(() => ({
+      zoomLevel,
+      stored: localStorage.getItem(ZOOM_LEVEL_KEY),
+    }));
+    expect(maxZoom.zoomLevel).toBe(2.5);
+    expect(maxZoom.stored).toBe('2.5');
+
+    await page.reload();
+    expect(await page.evaluate(() => zoomLevel)).toBe(2.5);
+  });
+
+  test('showHint highlights empty reserve cells when only free-cell moves remain', async ({ page }) => {
+    await page.goto('/');
+    await page.evaluate(() => {
+      tableau = [
+        [{ suit: '♠', rank: '9', value: 9, faceUp: true }],
+        [{ suit: '♥', rank: '4', value: 4, faceUp: true }],
+        [], [], [], [], [],
+      ];
+      foundations = [[], [], [], []];
+      hand = [null, null, null];
+      render();
+    });
+
+    await page.locator('#hintBtn').click();
+
+    const targetCells = await page.locator('.hand-slot.hint-target').count();
+    expect(targetCells).toBe(3);
+  });
+
+  test('export produces compact save and rejected import does not corrupt existing localStorage', async ({ page }) => {
+    await page.goto('/');
+    await page.evaluate(() => {
+      start();
+      // Make a move so historyStack is non-empty
+      for (let i = 0; i < 7; i++) {
+        if (tableau[i].length && executePileToHand(i, 0)) break;
+      }
+    });
+
+    const originalSaved = await page.evaluate(() => localStorage.getItem(GAME_STATE_KEY));
+    const exportedCode = await page.evaluate(() => {
+      exportSave();
+      return document.getElementById('exportSaveData').value;
+    });
+
+    const decodedExport = await page.evaluate((code) => JSON.parse(decodeURIComponent(atob(code))), exportedCode);
+    expect(decodedExport.historyStack).toEqual([]);
+
+    // Incompatible import (cells0 variant with a card in hand[0]) must fail without clobbering localStorage
+    const badImportError = await page.evaluate(() => {
+      const badState = {
+        tableau: [[], [], [], [], [], [], []],
+        foundations: [[], [], [], []],
+        hand: [{ suit: '♠', rank: 'A', value: 1, faceUp: true }],
+        currentDealVariantKey: 'cells0',
+      };
+      try {
+        applyImportedSaveState(badState);
+        return null;
+      } catch (e) {
+        return e.message;
+      }
+    });
+    expect(badImportError).toBeTruthy();
+    const afterBadImport = await page.evaluate(() => localStorage.getItem(GAME_STATE_KEY));
+    expect(afterBadImport).toBe(originalSaved);
+  });
+
+  test('loadStatsHistory sanitizes malformed entries without losing valid stats', async ({ page }) => {
+    await page.goto('/');
+    const sanitized = await page.evaluate(() => {
+      localStorage.setItem(STATS_HISTORY_KEY, JSON.stringify([
+        { outcome: 'win', moveCount: 40, undoCount: 1, elapsedMs: 10000, finishedAt: 1700000000000, variant: 'cells3' },
+        { outcome: 'invalid', moveCount: -1 },
+        null,
+      ]));
+      return loadStatsHistory();
+    });
+    expect(sanitized.length).toBe(1);
+    expect(sanitized[0].outcome).toBe('win');
+  });
+
+  test('touch drag ghost normalizes stacked card offsets and hides full moving stack', async ({ page }) => {
+    await page.goto('/');
+    const ghostInfo = await page.evaluate(() => {
+      tableau = [
+        [
+          { suit: '♠', rank: '10', value: 10, faceUp: true },
+          { suit: '♥', rank: '9', value: 9, faceUp: true },
+          { suit: '♣', rank: '8', value: 8, faceUp: true },
+          { suit: '♦', rank: '7', value: 7, faceUp: true },
+          { suit: '♠', rank: '6', value: 6, faceUp: true },
+        ],
+        [], [], [], [], [], [],
+      ];
+      foundations = [[], [], [], []];
+      hand = [null, null, null];
+      render();
+
+      const cards = document.querySelectorAll('.pile[data-id="0"] .card');
+      const thirdCard = cards[2];
+      const rect = thirdCard.getBoundingClientRect();
+
+      handleTouchStart({ touches: [{ clientX: rect.left + 10, clientY: rect.top + 10 }], target: thirdCard }, 'pile', 0, 2);
+      handleTouchMove({
+        touches: [{ clientX: rect.left + 60, clientY: rect.top + 15 }],
+        target: thirdCard,
+        preventDefault() {},
+      });
+
+      const ghost = document.getElementById('drag-ghost');
+      const ghostCards = Array.from(ghost.querySelectorAll('.card'));
+      const draggingCount = document.querySelectorAll('.pile[data-id="0"] .card.dragging').length;
+      const result = {
+        ghostDisplay: ghost.style.display,
+        ghostCardCount: ghostCards.length,
+        firstGhostCardTop: ghostCards[0]?.style.top,
+        draggingCount,
+      };
+      resetTouchInteraction();
+      return result;
+    });
+
+    expect(ghostInfo.ghostDisplay).toBe('block');
+    expect(ghostInfo.ghostCardCount).toBe(3);
+    expect(ghostInfo.firstGhostCardTop).toBe('0px');
+    expect(ghostInfo.draggingCount).toBe(3);
+  });
+});
+
+test.describe('Double Russian Reserve regression tests', () => {
+  test('loads cleanly and autoPlay completes all 104 cards in one click', async ({ page }) => {
+    const errors = [];
+    const assertionFailures = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+    page.on('console', (msg) => {
+      if (msg.type() === 'assert' || msg.text().includes('Assertion failed')) {
+        assertionFailures.push(msg.text());
+      }
+    });
+
+    await page.goto('/double_russian_reserve.html');
+    await expect(page.locator('#appVersion')).toHaveText('v0.1.3');
+    expect(errors).toEqual([]);
+    expect(assertionFailures).toEqual([]);
+
+    // Clicking empty pile/foundation/cell should not throw
+    await page.evaluate(() => {
+      tableau = Array.from({ length: 14 }, () => []);
+      foundations = Array.from({ length: 8 }, () => []);
+      hand = [null, null, null, null, null, null];
+      render();
+    });
+    await page.locator('.pile[data-id="0"]').click();
+    await page.locator('.foundation[data-id="0"]').click();
+    await page.locator('.hand-slot[data-id="0"]').click();
+    expect(errors).toEqual([]);
+
+    // Auto-play all 104 cards in a single click
+    await page.evaluate(() => {
+      tableau = Array.from({ length: 14 }, () => []);
+      foundations = Array.from({ length: 8 }, () => []);
+      hand = [null, null, null, null, null, null];
+      const allSuits = ['♠', '♥', '♦', '♣'];
+      for (let copy = 0; copy < 2; copy++) {
+        for (let s = 0; s < 4; s++) {
+          const pileIdx = copy * 4 + s;
+          for (let r = 12; r >= 0; r--) {
+            tableau[pileIdx].push({ suit: allSuits[s], rank: ranks[r], value: r + 1, faceUp: true });
+          }
+        }
+      }
+      gameFinished = false;
+      runResultRecorded = false;
+      render();
+    });
+
+    await page.locator('#autoBtn').click();
+
+    const won = await page.evaluate(() => isWin());
+    expect(won).toBe(true);
+    await expect(page.locator('#modalWin')).toHaveClass(/active/);
+  });
+});
