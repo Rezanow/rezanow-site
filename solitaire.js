@@ -1395,19 +1395,6 @@ function showHint() {
     for (let h = 0; h < hand.length; h++) {
       if (!hand[h]) highlightHand(h, 'target');
     }
-    const suggested = moveState.reachability && moveState.reachability.firstMove;
-    if (suggested && suggested.type === 'pile_to_hand') {
-      highlightPileCard(suggested.source.pileIdx, suggested.source.cardIdx, 'legal');
-      const card = tableau[suggested.source.pileIdx]?.[suggested.source.cardIdx];
-      const cardLabel = card ? `${card.rank}${card.suit}` : 'the highlighted card';
-      const steps = moveState.reachability.steps || 1;
-      const msg = steps === 1
-        ? `Move ${cardLabel} to a reserve cell to uncover a card.`
-        : `Move ${cardLabel} to a reserve cell (opens a path in ${steps} moves).`;
-      announceHint(msg);
-      showToast(msg);
-      return;
-    }
     announceHint('Only reserve-cell moves are available.');
     showToast('Only reserve-cell moves are available.');
     return;

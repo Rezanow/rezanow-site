@@ -17,7 +17,7 @@ test.describe('Russian Reserve regression tests', () => {
     });
 
     await page.goto('/');
-    await expect(page.locator('#appVersion')).toHaveText('v0.2.45');
+    await expect(page.locator('#appVersion')).toHaveText('v0.2.46');
     const dealSummary = await page.evaluate(() => ({
       totalCards: tableau.reduce((n, p) => n + p.length, 0) + hand.filter(Boolean).length + foundations.reduce((n, p) => n + p.length, 0),
       cardWidth: parseFloat(getComputedStyle(document.querySelector('.card')).width),
@@ -231,7 +231,7 @@ test.describe('Russian Reserve regression tests', () => {
 
     const targetCells = await page.locator('.hand-slot.hint-target').count();
     expect(targetCells).toBe(3);
-    await expect(page.locator('.card.hint-legal')).toHaveCount(1);
+    await expect(page.locator('.card.hint-legal')).toHaveCount(0);
   });
 
   test('export and import save UI are removed while localStorage auto-save persists across reloads', async ({ page }) => {
@@ -337,7 +337,7 @@ test.describe('Double Russian Reserve regression tests', () => {
     });
 
     await page.goto('/double_russian_reserve.html');
-    await expect(page.locator('#appVersion')).toHaveText('v0.1.9');
+    await expect(page.locator('#appVersion')).toHaveText('v0.1.10');
     const dealSummary = await page.evaluate(() => ({
       totalCards: tableau.reduce((n, p) => n + p.length, 0) + hand.filter(Boolean).length + foundations.reduce((n, p) => n + p.length, 0),
       cardWidth: parseFloat(getComputedStyle(document.querySelector('.card')).width),
@@ -499,7 +499,7 @@ test.describe('UX polish features', () => {
     expect(href).toBe('double_russian_reserve.html');
     await page.locator('a.header-link-btn', { hasText: 'Double Russian Reserve' }).click();
     await expect(page).toHaveURL(/\/double_russian_reserve(\.html)?$/);
-    await expect(page.locator('#appVersion')).toHaveText('v0.1.9');
+    await expect(page.locator('#appVersion')).toHaveText('v0.1.10');
   });
 });
 
@@ -712,7 +712,7 @@ test.describe('Dead-end detection & multi-step reserve hints', () => {
     expect(await page.evaluate(() => deadEndNoticeDismissed)).toBe(false);
   });
 
-  test('does not falsely flag solvable multi-step reserve-cell boards and hints the exact first card', async ({ page }) => {
+  test('keeps reserve-cell Hint neutral on solvable boards and triggers dead end after a bad reserve-cell move', async ({ page }) => {
     await page.goto('/');
     const result = await page.evaluate(() => {
       const ranks = ['', 'A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
@@ -738,18 +738,25 @@ test.describe('Dead-end detection & multi-step reserve hints', () => {
     expect(result.status).toBe('alive');
     expect(result.goalType).toBe('reveal');
     expect(result.steps).toBe(2);
-    expect(result.firstMove.type).toBe('pile_to_hand');
-    expect(result.firstMove.source).toEqual({ pileIdx: 0, cardIdx: 2 });
 
     // Must NOT open #modalLose
     await expect(page.locator('#modalLose')).not.toHaveClass(/active/);
 
-    // Clicking Hint highlights 9♦ and the 2 empty reserve cells
+    // Clicking Hint highlights the 2 empty reserve cells neutrally without picking a specific card
     await page.locator('#hintBtn').click();
-    await expect(page.locator('.card.hint-legal')).toHaveCount(1);
+    await expect(page.locator('.card.hint-legal')).toHaveCount(0);
     await expect(page.locator('.hand-slot.hint-target')).toHaveCount(2);
-    await expect(page.locator('#toastBanner')).toContainText('9♦');
-    await expect(page.locator('#toastBanner')).toContainText('2 moves');
+    await expect(page.locator('#toastBanner')).toHaveText('Only reserve-cell moves are available.');
+
+    // After the player makes a bad move (parking 7♠ in a reserve cell, leaving only 1 cell for 2 blocking diamonds),
+    // only tableau <-> free-cell loops remain and dead-end detection triggers immediately.
+    await page.evaluate(() => {
+      executePileToHand(1, 0);
+      render();
+      checkGameState();
+    });
+    await expect(page.locator('#modalLose')).toHaveClass(/active/);
+    await expect(page.locator('#modalLoseTitle')).toHaveText('No Path Forward');
   });
 
   test('Double Russian Reserve detects proven dead ends with open reserve cells', async ({ page }) => {

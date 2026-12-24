@@ -306,8 +306,9 @@ button#giveUpBtn { background: #ef9a9a; color: #b71c1c; }
 }
 
 .hint-target {
-  border: 2px solid #ec407a;
-  background: rgba(236, 64, 122, 0.2);
+  border: 3px dashed #ffeb3b;
+  background: rgba(255, 235, 59, 0.2);
+  box-shadow: 0 0 8px rgba(255, 235, 59, 0.55);
 }
 
 .sr-only {
