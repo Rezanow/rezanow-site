@@ -17,7 +17,7 @@ test.describe('Russian Reserve regression tests', () => {
     });
 
     await page.goto('/');
-    await expect(page.locator('#appVersion')).toHaveText('v0.2.47');
+    await expect(page.locator('#appVersion')).toHaveText('v0.2.48');
     const dealSummary = await page.evaluate(() => ({
       totalCards: tableau.reduce((n, p) => n + p.length, 0) + hand.filter(Boolean).length + foundations.reduce((n, p) => n + p.length, 0),
       cardWidth: parseFloat(getComputedStyle(document.querySelector('.card')).width),
@@ -337,7 +337,7 @@ test.describe('Double Russian Reserve regression tests', () => {
     });
 
     await page.goto('/double_russian_reserve.html');
-    await expect(page.locator('#appVersion')).toHaveText('v0.1.11');
+    await expect(page.locator('#appVersion')).toHaveText('v0.1.12');
     const dealSummary = await page.evaluate(() => ({
       totalCards: tableau.reduce((n, p) => n + p.length, 0) + hand.filter(Boolean).length + foundations.reduce((n, p) => n + p.length, 0),
       cardWidth: parseFloat(getComputedStyle(document.querySelector('.card')).width),
@@ -499,7 +499,7 @@ test.describe('UX polish features', () => {
     expect(href).toBe('double_russian_reserve.html');
     await page.locator('a.header-link-btn', { hasText: 'Double Russian Reserve' }).click();
     await expect(page).toHaveURL(/\/double_russian_reserve(\.html)?$/);
-    await expect(page.locator('#appVersion')).toHaveText('v0.1.11');
+    await expect(page.locator('#appVersion')).toHaveText('v0.1.12');
   });
 });
 
@@ -868,8 +868,9 @@ test.describe('AI Solver (Web Worker)', () => {
     await expect(page.locator('#modalSolver')).toHaveClass(/active/);
     await page.locator('#solverFindMoveBtn').click();
 
-    // Confirmation warning must appear BEFORE launching the worker
+    // Confirmation warning must appear BEFORE launching the worker, hiding main action buttons
     await expect(page.locator('#solverDoubleConfirm')).toBeVisible();
+    await expect(page.locator('#solverMainActions')).toBeHidden();
     await expect(page.locator('#solverDoubleConfirmText')).toContainText('104-card');
     await expect(page.locator('#solverProgress')).toBeHidden();
 
@@ -886,4 +887,47 @@ test.describe('AI Solver (Web Worker)', () => {
     await expect(page.locator('#modalSolver')).not.toHaveClass(/active/, { timeout: 12000 });
     await expect(page.locator('#toastBanner')).toContainText('Loaded guaranteed solvable Deal #');
   });
+
+  test('clicking Step 1 Move directly auto-solves and executes 1 move without showing Board changed', async ({ page }) => {
+    await page.goto('/');
+    await page.evaluate(() => {
+      const r = ['', 'A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+      const mk = (suit, value, faceUp = true) => ({ suit, rank: r[value], value, faceUp });
+      const mkRun = (suit, from, to) => {
+        const out = [];
+        for (let v = from; v <= to; v++) out.push(mk(suit, v, true));
+        return out;
+      };
+
+      foundations = [
+        mkRun('♣', 1, 13),
+        mkRun('♥', 1, 13),
+        mkRun('♦', 1, 9),
+        mkRun('♠', 1, 10),
+      ];
+      hand = [null, null, null];
+      tableau = [
+        [mk('♠', 13, false), mk('♠', 12, true), mk('♠', 11, true), mk('♦', 10, true)],
+        [mk('♦', 13, false), mk('♦', 12, true), mk('♦', 11, true)],
+        [], [], [], [], [],
+      ];
+      historyStack = [];
+      moveCount = 0;
+      gameFinished = false;
+      runResultRecorded = false;
+      clearSolverSession();
+      render();
+    });
+
+    // Click Step 1 Move directly without clicking Find Winning Move first
+    await page.locator('#solverBtn').click();
+    await page.locator('#solverStepBtn').click();
+
+    await expect(page.locator('#modalSolver')).not.toHaveClass(/active/, { timeout: 10000 });
+    expect(await page.evaluate(() => moveCount)).toBe(1);
+    await expect(page.locator('#aiPlaybackBar')).toBeVisible();
+    await expect(page.locator('#aiBarStopBtn')).toBeHidden();
+    await expect(page.locator('#aiBarStepBtn')).toBeVisible();
+  });
 });
+

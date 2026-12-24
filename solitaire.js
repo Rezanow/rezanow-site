@@ -1806,13 +1806,10 @@ function syncSolverModalUI() {
   const confirmEl = document.getElementById('solverDoubleConfirm');
   const progressEl = document.getElementById('solverProgress');
   const actionsEl = document.getElementById('solverMainActions');
-  const stepBtn = document.getElementById('solverStepBtn');
-  const hasPlan = hasValidSolverPlan();
 
   if (confirmEl) confirmEl.hidden = !pendingDoubleSolverAction;
   if (progressEl) progressEl.hidden = !solverBusy;
   if (actionsEl) actionsEl.hidden = !!pendingDoubleSolverAction || solverBusy;
-  if (stepBtn) stepBtn.hidden = !hasPlan;
   syncAiPlaybackBar();
 }
 
@@ -1858,8 +1855,12 @@ function requestSolvableDealFromDealModal() {
 
 function requestSolverAction(action) {
   if (solverBusy) return;
-  if ((action === 'find_move' || action === 'watch_ai') && isWin()) {
+  if ((action === 'find_move' || action === 'step_move' || action === 'watch_ai') && isWin()) {
     setSolverStatus('You have already won this deal!');
+    return;
+  }
+  if (action === 'step_move' && hasValidSolverPlan()) {
+    stepSolverMove();
     return;
   }
   if (action === 'watch_ai' && hasValidSolverPlan()) {
@@ -2018,6 +2019,8 @@ function executeSolverAction(action) {
 
         if (action === 'watch_ai') {
           startAiPlayback();
+        } else if (action === 'step_move') {
+          stepSolverMove();
         } else {
           const nextMove = activeSolverPlan.moves[0];
           highlightSolverMove(nextMove);
