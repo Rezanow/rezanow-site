@@ -8,7 +8,7 @@
   <meta name="color-scheme" content="light dark" />
   <meta name="theme-color" content="#205c36" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#133622" media="(prefers-color-scheme: dark)" />
-  <link rel="stylesheet" href="solitaire.css?v=0.2.47" />
+  <link rel="stylesheet" href="solitaire.css?v=0.2.48" />
 </head>
 <body class="suit-style-normal">
   <header>
@@ -203,7 +203,7 @@
 
       <div id="solverMainActions" class="modal-actions" style="margin-top: 12px;">
         <button id="solverFindMoveBtn" onclick="requestSolverAction('find_move')">Find Winning Move</button>
-        <button id="solverStepBtn" onclick="stepSolverMove()" hidden>Step 1 Move</button>
+        <button id="solverStepBtn" onclick="requestSolverAction('step_move')">Step 1 Move</button>
         <button id="solverWatchBtn" onclick="requestSolverAction('watch_ai')">Watch AI Finish</button>
         <button id="solverNewDealBtn" onclick="requestSolverAction('solvable_deal')">New Solvable Deal</button>
         <button onclick="closeSolverModal()">Close</button>
@@ -265,10 +265,10 @@
     </div>
   </div>
 
-  <script type="module" src="solitaire-firebase.js?v=0.2.47"></script>
+  <script type="module" src="solitaire-firebase.js?v=0.2.48"></script>
   <script>
     window.SOLITAIRE_CONFIG = {
-      appVersion: "v0.2.47",
+      appVersion: "v0.2.48",
       gameMode: "russian_reserve",
       deckCount: 1,
       tableauCount: 7,
@@ -341,6 +341,6 @@
       }
     };
   </script>
-  <script src="solitaire.js?v=0.2.47"></script>
+  <script src="solitaire.js?v=0.2.48"></script>
 </body>
 </html>
