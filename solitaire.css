@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light dark;
   --header-h: 44px;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -212,6 +213,7 @@ button#giveUpBtn { background: #ef9a9a; color: #b71c1c; }
 
 /* Card Styles */
 .card {
+  color-scheme: only light;
   position: absolute;
   width: var(--card-w);
   height: var(--card-h);
@@ -369,6 +371,14 @@ button#giveUpBtn { background: #ef9a9a; color: #b71c1c; }
 }
 
 .modal-box h2 { margin-top: 0; color: #205c36; }
+#modalLoseTitle { color: #b71c1c; }
+.modal-box textarea {
+  background: #fff;
+  color: #111;
+  border: 1px solid #bbb;
+  border-radius: 4px;
+  padding: 6px;
+}
 .modal-actions { margin-top: 20px; display: flex; gap: 10px; justify-content: center; }
 .modal-actions button { background: #205c36; color: white; padding: 10px 20px; font-size: 14px; }
 
@@ -610,13 +620,6 @@ body.suit-style-cb-corners {
   --card-back-accent: rgba(255, 255, 255, 0.32);
 }
 
-@media (prefers-color-scheme: dark) {
-  body { background: #184b2d; }
-  header { background: rgba(0, 0, 0, 0.8); }
-  .run-stats { background: rgba(0, 0, 0, 0.35); }
-  .modal-box { background: #f4f4f4; }
-}
-
 /* Responsive header + mobile menu */
 @media (max-width: 520px) {
   header {
@@ -833,4 +836,64 @@ body.suit-style-cb-corners {
   font-size: 13px;
 }
 
+/* Dark mode: preserve vivid high-contrast suit separation and theme modals cleanly */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --face-spade-high-contrast: #1565C0;
+    --face-heart-high-contrast: #D32F2F;
+    --face-diamond-high-contrast: #FFD54F;
+    --face-club-high-contrast: #127D55;
+  }
 
+  body { background: #133622; }
+  header { background: rgba(0, 0, 0, 0.85); }
+  .run-stats { background: rgba(0, 0, 0, 0.38); }
+
+  body.suit-style-cb .card.face,
+  body.suit-style-cb-corners .card.face {
+    border-color: rgba(255, 255, 255, 0.55);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+  }
+  body.suit-style-cb .card.face.suit-diamonds,
+  body.suit-style-cb-corners .card.face.suit-diamonds {
+    border-color: rgba(0, 0, 0, 0.6);
+  }
+  body.suit-style-cb,
+  body.suit-style-cb-corners {
+    --card-back-a: #593680;
+    --card-back-b: #392057;
+  }
+
+  .modal-box,
+  .rules-content {
+    background: #1e2421;
+    color: #eef3ef;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+  }
+  .modal-box h2 { color: #6ee7a0; }
+  #modalLoseTitle { color: #ff8a80; }
+  .modal-box textarea,
+  .deal-input-row input,
+  .stats-filter select {
+    background: #2a332e;
+    color: #eef3ef;
+    border-color: rgba(255, 255, 255, 0.24);
+  }
+  .modal-actions button,
+  .deal-input-row button,
+  .rules-content button {
+    background: #2a7246;
+    color: #fff;
+  }
+  .modal-actions button.btn-danger {
+    background: #d32f2f;
+    color: #fff;
+  }
+  .deal-seed-badge {
+    background: rgba(110, 231, 160, 0.14);
+    color: #8af0b4;
+    border-color: rgba(110, 231, 160, 0.35);
+  }
+  .rules-content .suit-red { color: #ff8a80; }
+  .rules-content .suit-black { color: #eef3ef; }
+}

@@ -17,7 +17,7 @@ test.describe('Russian Reserve regression tests', () => {
     });
 
     await page.goto('/');
-    await expect(page.locator('#appVersion')).toHaveText('v0.2.43');
+    await expect(page.locator('#appVersion')).toHaveText('v0.2.44');
     const dealSummary = await page.evaluate(() => ({
       totalCards: tableau.reduce((n, p) => n + p.length, 0) + hand.filter(Boolean).length + foundations.reduce((n, p) => n + p.length, 0),
       cardWidth: parseFloat(getComputedStyle(document.querySelector('.card')).width),
@@ -338,7 +338,7 @@ test.describe('Double Russian Reserve regression tests', () => {
     });
 
     await page.goto('/double_russian_reserve.html');
-    await expect(page.locator('#appVersion')).toHaveText('v0.1.7');
+    await expect(page.locator('#appVersion')).toHaveText('v0.1.8');
     const dealSummary = await page.evaluate(() => ({
       totalCards: tableau.reduce((n, p) => n + p.length, 0) + hand.filter(Boolean).length + foundations.reduce((n, p) => n + p.length, 0),
       cardWidth: parseFloat(getComputedStyle(document.querySelector('.card')).width),
@@ -502,7 +502,7 @@ test.describe('UX polish features', () => {
     expect(href).toBe('double_russian_reserve.html');
     await page.locator('a.header-link-btn', { hasText: 'Double Russian Reserve' }).click();
     await expect(page).toHaveURL(/\/double_russian_reserve(\.html)?$/);
-    await expect(page.locator('#appVersion')).toHaveText('v0.1.7');
+    await expect(page.locator('#appVersion')).toHaveText('v0.1.8');
   });
 });
 
@@ -589,4 +589,50 @@ test.describe('Restart Deal & Seeded Deals', () => {
   });
 });
 
+test.describe('Dark mode high-contrast preservation', () => {
+  test('opts cards out of auto-darkening and keeps 4 distinct high-contrast suit colors in dark mode', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.goto('/?deal=darktest42');
+    await page.evaluate(() => {
+      applySuitStyle('cb-corners');
+      // Place one face-up card of each suit into the first 4 tableau columns so all 4 suits are guaranteed rendered
+      tableau[0] = [{ s: '♠', v: 1, faceUp: true }];
+      tableau[1] = [{ s: '♥', v: 1, faceUp: true }];
+      tableau[2] = [{ s: '♦', v: 1, faceUp: true }];
+      tableau[3] = [{ s: '♣', v: 1, faceUp: true }];
+      render();
+    });
 
+    const styles = await page.evaluate(() => {
+      const meta = document.querySelector('meta[name="color-scheme"]');
+      const rootScheme = getComputedStyle(document.documentElement).colorScheme;
+      const spades = document.querySelector('.card.face.suit-spades');
+      const hearts = document.querySelector('.card.face.suit-hearts');
+      const diamonds = document.querySelector('.card.face.suit-diamonds');
+      const clubs = document.querySelector('.card.face.suit-clubs');
+      const exportModalBox = document.querySelector('#modalExport .modal-box');
+      return {
+        metaContent: meta ? meta.getAttribute('content') : null,
+        rootScheme,
+        cardScheme: getComputedStyle(spades).colorScheme,
+        spadesBg: getComputedStyle(spades).backgroundColor,
+        heartsBg: getComputedStyle(hearts).backgroundColor,
+        diamondsBg: getComputedStyle(diamonds).backgroundColor,
+        clubsBg: getComputedStyle(clubs).backgroundColor,
+        exportModalBg: getComputedStyle(exportModalBox).backgroundColor,
+        exportModalColor: getComputedStyle(exportModalBox).color,
+      };
+    });
+
+    expect(styles.metaContent).toBe('light dark');
+    expect(styles.rootScheme).toBe('light dark');
+    expect(styles.cardScheme).toMatch(/^(only light|light only)$/);
+    expect(styles.spadesBg).toBe('rgb(21, 101, 192)');
+    expect(styles.heartsBg).toBe('rgb(211, 47, 47)');
+    expect(styles.diamondsBg).toBe('rgb(255, 213, 79)');
+    expect(styles.clubsBg).toBe('rgb(18, 125, 85)');
+    expect(new Set([styles.spadesBg, styles.heartsBg, styles.diamondsBg, styles.clubsBg]).size).toBe(4);
+    expect(styles.exportModalBg).toBe('rgb(30, 36, 33)');
+    expect(styles.exportModalColor).toBe('rgb(238, 243, 239)');
+  });
+});
