@@ -890,3 +890,103 @@ body.suit-style-cb-corners {
   .rules-content .suit-red { color: #ff8a80; }
   .rules-content .suit-black { color: #eef3ef; }
 }
+
+/* AI Solver modal & floating playback bar */
+.solver-note {
+  font-size: 13px;
+  line-height: 1.4;
+  color: #444;
+  margin: 4px 0 10px;
+}
+.solver-warning {
+  background: #fff8e1;
+  border: 1px solid #f5c542;
+  color: #4a3800;
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 10px 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.solver-warning p,
+.solver-progress p {
+  margin: 0;
+}
+.solver-progress {
+  background: #edf5ef;
+  border: 1px solid rgba(32, 92, 54, 0.25);
+  color: #1c3d27;
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 10px 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.solver-status {
+  min-height: 18px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #205c36;
+  margin: 8px 0 4px;
+}
+.solver-status:empty {
+  display: none;
+}
+.solver-status.solver-error {
+  color: #b71c1c;
+}
+.ai-playback-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(18px + var(--safe-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(18, 24, 20, 0.94);
+  color: #fff;
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  z-index: 150000;
+  font-size: 12px;
+  font-weight: 600;
+  max-width: 94vw;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.ai-playback-bar[hidden] {
+  display: none;
+}
+.ai-playback-bar button {
+  background: #2a7246;
+  color: #fff;
+  padding: 5px 10px;
+  font-size: 12px;
+  border-radius: 999px;
+}
+.ai-playback-bar button.btn-danger {
+  background: #d32f2f;
+}
+.ai-playback-bar button#aiBarCloseBtn {
+  background: rgba(255, 255, 255, 0.14);
+  padding: 4px 8px;
+}
+
+@media (prefers-color-scheme: dark) {
+  .solver-note { color: #c7d4cb; }
+  .solver-warning {
+    background: rgba(255, 213, 79, 0.14);
+    border-color: rgba(255, 213, 79, 0.45);
+    color: #fff3cd;
+  }
+  .solver-progress {
+    background: rgba(110, 231, 160, 0.12);
+    border-color: rgba(110, 231, 160, 0.35);
+    color: #eef3ef;
+  }
+  .solver-status { color: #8af0b4; }
+  .solver-status.solver-error { color: #ff8a80; }
+}
+

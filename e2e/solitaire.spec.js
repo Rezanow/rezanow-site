@@ -17,7 +17,7 @@ test.describe('Russian Reserve regression tests', () => {
     });
 
     await page.goto('/');
-    await expect(page.locator('#appVersion')).toHaveText('v0.2.46');
+    await expect(page.locator('#appVersion')).toHaveText('v0.2.47');
     const dealSummary = await page.evaluate(() => ({
       totalCards: tableau.reduce((n, p) => n + p.length, 0) + hand.filter(Boolean).length + foundations.reduce((n, p) => n + p.length, 0),
       cardWidth: parseFloat(getComputedStyle(document.querySelector('.card')).width),
@@ -337,7 +337,7 @@ test.describe('Double Russian Reserve regression tests', () => {
     });
 
     await page.goto('/double_russian_reserve.html');
-    await expect(page.locator('#appVersion')).toHaveText('v0.1.10');
+    await expect(page.locator('#appVersion')).toHaveText('v0.1.11');
     const dealSummary = await page.evaluate(() => ({
       totalCards: tableau.reduce((n, p) => n + p.length, 0) + hand.filter(Boolean).length + foundations.reduce((n, p) => n + p.length, 0),
       cardWidth: parseFloat(getComputedStyle(document.querySelector('.card')).width),
@@ -499,7 +499,7 @@ test.describe('UX polish features', () => {
     expect(href).toBe('double_russian_reserve.html');
     await page.locator('a.header-link-btn', { hasText: 'Double Russian Reserve' }).click();
     await expect(page).toHaveURL(/\/double_russian_reserve(\.html)?$/);
-    await expect(page.locator('#appVersion')).toHaveText('v0.1.10');
+    await expect(page.locator('#appVersion')).toHaveText('v0.1.11');
   });
 });
 
@@ -788,3 +788,102 @@ test.describe('Dead-end detection & multi-step reserve hints', () => {
   });
 });
 
+test.describe('AI Solver (Web Worker)', () => {
+  test('Find Winning Move, Step 1 Move, and Watch AI Finish complete a solvable board to Victory', async ({ page }) => {
+    await page.goto('/');
+    await page.evaluate(() => {
+      const r = ['', 'A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+      const mk = (suit, value, faceUp = true) => ({ suit, rank: r[value], value, faceUp });
+      const mkRun = (suit, from, to) => {
+        const out = [];
+        for (let v = from; v <= to; v++) out.push(mk(suit, v, true));
+        return out;
+      };
+
+      // Near-endgame board requiring 1 reserve-cell unblock (10♦ -> cell) to free J♠ -> foundation and finish all 52 cards
+      foundations = [
+        mkRun('♣', 1, 13),
+        mkRun('♥', 1, 13),
+        mkRun('♦', 1, 9),
+        mkRun('♠', 1, 10),
+      ];
+      hand = [null, null, null];
+      tableau = [
+        [mk('♠', 13, false), mk('♠', 12, true), mk('♠', 11, true), mk('♦', 10, true)],
+        [mk('♦', 13, false), mk('♦', 12, true), mk('♦', 11, true)],
+        [], [], [], [], [],
+      ];
+      historyStack = [];
+      moveCount = 0;
+      gameFinished = false;
+      runResultRecorded = false;
+      render();
+    });
+
+    // Open Solver and run Find Winning Move
+    await page.locator('#solverBtn').click();
+    await expect(page.locator('#modalSolver')).toHaveClass(/active/);
+    await page.locator('#solverFindMoveBtn').click();
+
+    // Modal closes on solution, floating AI bar appears, and move is highlighted
+    await expect(page.locator('#modalSolver')).not.toHaveClass(/active/);
+    await expect(page.locator('#aiPlaybackBar')).toBeVisible();
+    await expect(page.locator('.card.hint-legal')).toHaveCount(1);
+    await expect(page.locator('.hint-target')).toHaveCount(1);
+
+    // Step 1 Move executes legally
+    await page.locator('#aiBarStepBtn').click();
+    expect(await page.evaluate(() => moveCount)).toBe(1);
+
+    // Watch AI Finish completes the game to Victory
+    await page.locator('#aiBarWatchBtn').click();
+    await expect(page.locator('#modalWin')).toHaveClass(/active/, { timeout: 10000 });
+    await expect(page.locator('#aiPlaybackBar')).toBeHidden();
+  });
+
+  test('New Solvable Deal finds a verified winnable deal even on 0 Free Cells', async ({ page }) => {
+    await page.goto('/');
+    await page.locator('#dealVariantSelect').selectOption('cells0');
+    const prevSeed = await page.evaluate(() => currentSeed);
+
+    await page.locator('#solverBtn').click();
+    await page.locator('#solverNewDealBtn').click();
+
+    await expect(page.locator('#modalSolver')).not.toHaveClass(/active/, { timeout: 10000 });
+    await expect(page.locator('#toastBanner')).toContainText('Loaded guaranteed solvable Deal #');
+    const newSeed = await page.evaluate(() => currentSeed);
+    expect(newSeed).toBeTruthy();
+    expect(newSeed).not.toBe(prevSeed);
+
+    // Confirm Find Winning Move solves the freshly dealt 0-cell board
+    await page.locator('#solverBtn').click();
+    await page.locator('#solverFindMoveBtn').click();
+    await expect(page.locator('#aiPlaybackBar')).toBeVisible({ timeout: 10000 });
+  });
+
+  test('Double Russian Reserve requires confirmation before running solver and can cancel or proceed cleanly', async ({ page }) => {
+    await page.goto('/double_russian_reserve');
+
+    await page.locator('#solverBtn').click();
+    await expect(page.locator('#modalSolver')).toHaveClass(/active/);
+    await page.locator('#solverFindMoveBtn').click();
+
+    // Confirmation warning must appear BEFORE launching the worker
+    await expect(page.locator('#solverDoubleConfirm')).toBeVisible();
+    await expect(page.locator('#solverDoubleConfirmText')).toContainText('104-card');
+    await expect(page.locator('#solverProgress')).toBeHidden();
+
+    // Cancel returns to main solver actions without searching
+    await page.locator('#solverDoubleConfirm button', { hasText: 'Cancel' }).click();
+    await expect(page.locator('#solverDoubleConfirm')).toBeHidden();
+    await expect(page.locator('#solverMainActions')).toBeVisible();
+
+    // New Solvable Deal also asks for confirmation, then loads a verified solvable Double deal on Continue
+    await page.locator('#solverNewDealBtn').click();
+    await expect(page.locator('#solverDoubleConfirm')).toBeVisible();
+    await page.locator('#solverConfirmProceedBtn').click();
+
+    await expect(page.locator('#modalSolver')).not.toHaveClass(/active/, { timeout: 12000 });
+    await expect(page.locator('#toastBanner')).toContainText('Loaded guaranteed solvable Deal #');
+  });
+});
