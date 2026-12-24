@@ -749,6 +749,7 @@ function restartDeal() {
 }
 
 function save() {
+  if (!isExecutingSolverMove) clearSolverSession();
   const entry = {
     tableau,
     foundations,
@@ -765,6 +766,7 @@ function save() {
 }
 
 function undo() {
+  clearSolverSession();
   closeModals();
   clearHints();
   if (historyStack.length > 0) {
@@ -792,6 +794,7 @@ function undo() {
 }
 
 function start(options = {}) {
+  clearSolverSession();
   const opts = (options && typeof options === 'object' && !('isTrusted' in options)) ? options : {};
   const requestedSeed = normalizeSeed(opts.seed);
   if (hasActiveRunToRecordAsLoss()) recordGameResult('loss');
@@ -1395,19 +1398,6 @@ function showHint() {
     for (let h = 0; h < hand.length; h++) {
       if (!hand[h]) highlightHand(h, 'target');
     }
-    const suggested = moveState.reachability && moveState.reachability.firstMove;
-    if (suggested && suggested.type === 'pile_to_hand') {
-      highlightPileCard(suggested.source.pileIdx, suggested.source.cardIdx, 'legal');
-      const card = tableau[suggested.source.pileIdx]?.[suggested.source.cardIdx];
-      const cardLabel = card ? `${card.rank}${card.suit}` : 'the highlighted card';
-      const steps = moveState.reachability.steps || 1;
-      const msg = steps === 1
-        ? `Move ${cardLabel} to a reserve cell to uncover a card.`
-        : `Move ${cardLabel} to a reserve cell (opens a path in ${steps} moves).`;
-      announceHint(msg);
-      showToast(msg);
-      return;
-    }
     announceHint('Only reserve-cell moves are available.');
     showToast('Only reserve-cell moves are available.');
     return;
@@ -1661,6 +1651,491 @@ function highlightPileCard(pileIdx, cardIdx, type) {
   if (!pile) return;
   const cards = pile.querySelectorAll('.card');
   if (cards[cardIdx]) cards[cardIdx].classList.add('hint-' + type);
+}
+
+function highlightFoundationTarget(foundationIdx) {
+  const slot = document.querySelector(`.foundation[data-id="${foundationIdx}"]`);
+  if (!slot) return;
+  const cards = slot.querySelectorAll('.card');
+  const targetEl = cards.length ? cards[cards.length - 1] : slot;
+  targetEl.classList.add('hint-target');
+}
+
+function highlightTableauTarget(pileIdx) {
+  const pile = document.querySelector(`.pile[data-id="${pileIdx}"]`);
+  if (!pile) return;
+  const cards = pile.querySelectorAll('.card');
+  const targetEl = cards.length ? cards[cards.length - 1] : pile;
+  targetEl.classList.add('hint-target');
+}
+
+/* --- AI SOLVER (WEB WORKER) --- */
+const SOLVER_WORKER_URL = `solitaire-solver.js?v=${encodeURIComponent(APP_VERSION.replace(/^v/i, ''))}`;
+let solverWorker = null;
+let solverRequestId = 0;
+let solverBusy = false;
+let pendingDoubleSolverAction = null;
+let activeSolverPlan = null;
+let aiPlaybackTimer = null;
+let isAiPlaying = false;
+let isExecutingSolverMove = false;
+
+function getBoardSignature() {
+  const fSig = foundations.map(f => (f.length ? `${f[f.length - 1].suit}${f[f.length - 1].value}` : '_')).join(',');
+  const hSig = hand.map(c => (c ? `${c.suit}${c.value}` : '_')).join(',');
+  const tSig = tableau.map(p => p.map(c => `${c.faceUp ? 'U' : 'D'}${c.suit}${c.value}`).join('.')).join('|');
+  return `${fSig}/${hSig}/${tSig}`;
+}
+
+function solverCodeToLabel(code) {
+  if (!code) return '';
+  const v = code & 15;
+  const s = (code >> 4) & 3;
+  return `${ranks[v - 1] || ''}${suits[s] || ''}`;
+}
+
+function formatSolverMove(move) {
+  if (!move) return '';
+  const label = solverCodeToLabel(move.cardCode) || 'card';
+  if (move.type === 'hand_to_foundation' || move.type === 'pile_to_foundation') {
+    return `Move ${label} to foundation`;
+  }
+  if (move.type === 'pile_to_hand') {
+    return `Move ${label} to a reserve cell`;
+  }
+  if (move.type === 'hand_to_tableau' || move.type === 'pile_to_tableau') {
+    const destPile = tableau[move.destPileIdx];
+    if (!destPile || !destPile.length) return `Move ${label} to an empty column`;
+    const top = destPile[destPile.length - 1];
+    return `Move ${label} onto ${top.rank}${top.suit}`;
+  }
+  return `Move ${label}`;
+}
+
+function highlightSolverMove(move) {
+  clearHints();
+  if (!move) return;
+  if (move.type === 'hand_to_foundation') {
+    highlightHand(move.handIdx, 'legal');
+    highlightFoundationTarget(move.foundationIdx);
+  } else if (move.type === 'pile_to_foundation') {
+    highlightPileCard(move.pileIdx, move.cardIdx, 'legal');
+    highlightFoundationTarget(move.foundationIdx);
+  } else if (move.type === 'hand_to_tableau') {
+    highlightHand(move.handIdx, 'legal');
+    highlightTableauTarget(move.destPileIdx);
+  } else if (move.type === 'pile_to_tableau') {
+    highlightPileCard(move.srcPileIdx, move.cardIdx, 'legal');
+    highlightTableauTarget(move.destPileIdx);
+  } else if (move.type === 'pile_to_hand') {
+    highlightPileCard(move.srcPileIdx, move.cardIdx, 'legal');
+    highlightHand(move.handIdx, 'target');
+  }
+}
+
+function hasValidSolverPlan() {
+  return !!(
+    activeSolverPlan &&
+    activeSolverPlan.index < activeSolverPlan.moves.length &&
+    activeSolverPlan.boardSig === getBoardSignature()
+  );
+}
+
+function terminateSolverWorker() {
+  if (solverWorker) {
+    try { solverWorker.terminate(); } catch (e) {}
+    solverWorker = null;
+  }
+  solverBusy = false;
+}
+
+function stopAiPlayback(keepBar = false) {
+  if (aiPlaybackTimer) {
+    clearTimeout(aiPlaybackTimer);
+    aiPlaybackTimer = null;
+  }
+  isAiPlaying = false;
+  if (!keepBar) {
+    const bar = document.getElementById('aiPlaybackBar');
+    if (bar) bar.hidden = true;
+  } else {
+    syncAiPlaybackBar();
+  }
+}
+
+function clearSolverSession() {
+  terminateSolverWorker();
+  stopAiPlayback(false);
+  activeSolverPlan = null;
+  pendingDoubleSolverAction = null;
+  syncSolverModalUI();
+}
+
+function setSolverStatus(message, isError = false) {
+  const statusEl = document.getElementById('solverStatusText');
+  if (!statusEl) return;
+  statusEl.textContent = message || '';
+  statusEl.classList.toggle('solver-error', !!isError);
+}
+
+function syncAiPlaybackBar() {
+  const bar = document.getElementById('aiPlaybackBar');
+  if (!bar) return;
+  const hasPlan = hasValidSolverPlan();
+  if (!hasPlan && !isAiPlaying) {
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+  const remaining = hasPlan ? (activeSolverPlan.moves.length - activeSolverPlan.index) : 0;
+  const statusEl = document.getElementById('aiPlaybackStatus');
+  const stepBtn = document.getElementById('aiBarStepBtn');
+  const watchBtn = document.getElementById('aiBarWatchBtn');
+  const stopBtn = document.getElementById('aiBarStopBtn');
+  if (statusEl) {
+    statusEl.textContent = isAiPlaying
+      ? `AI solving… (${remaining} left)`
+      : `Winnable: ${remaining} move${remaining === 1 ? '' : 's'} left`;
+  }
+  if (stepBtn) stepBtn.hidden = isAiPlaying || !hasPlan;
+  if (watchBtn) watchBtn.hidden = isAiPlaying || !hasPlan;
+  if (stopBtn) stopBtn.hidden = !isAiPlaying;
+}
+
+function syncSolverModalUI() {
+  const confirmEl = document.getElementById('solverDoubleConfirm');
+  const progressEl = document.getElementById('solverProgress');
+  const actionsEl = document.getElementById('solverMainActions');
+  const stepBtn = document.getElementById('solverStepBtn');
+  const hasPlan = hasValidSolverPlan();
+
+  if (confirmEl) confirmEl.hidden = !pendingDoubleSolverAction;
+  if (progressEl) progressEl.hidden = !solverBusy;
+  if (actionsEl) actionsEl.hidden = !!pendingDoubleSolverAction || solverBusy;
+  if (stepBtn) stepBtn.hidden = !hasPlan;
+  syncAiPlaybackBar();
+}
+
+function showSolverModal() {
+  if (isAiPlaying) stopAiPlayback(true);
+  pendingDoubleSolverAction = null;
+  if (!solverBusy) {
+    if (hasValidSolverPlan()) {
+      const remaining = activeSolverPlan.moves.length - activeSolverPlan.index;
+      setSolverStatus(`Winning line ready (${remaining} move${remaining === 1 ? '' : 's'} remaining).`);
+    } else {
+      setSolverStatus('');
+    }
+  }
+  syncSolverModalUI();
+  document.getElementById('modalSolver')?.classList.add('active');
+}
+
+function closeSolverModal() {
+  if (solverBusy) cancelSolverSearch();
+  pendingDoubleSolverAction = null;
+  document.getElementById('modalSolver')?.classList.remove('active');
+  syncSolverModalUI();
+}
+
+function cancelDoubleSolverConfirm() {
+  pendingDoubleSolverAction = null;
+  syncSolverModalUI();
+}
+
+function cancelSolverSearch() {
+  solverRequestId++;
+  terminateSolverWorker();
+  setSolverStatus('Search canceled.');
+  syncSolverModalUI();
+}
+
+function requestSolvableDealFromDealModal() {
+  closeDealModal();
+  showSolverModal();
+  requestSolverAction('solvable_deal');
+}
+
+function requestSolverAction(action) {
+  if (solverBusy) return;
+  if ((action === 'find_move' || action === 'watch_ai') && isWin()) {
+    setSolverStatus('You have already won this deal!');
+    return;
+  }
+  if (action === 'watch_ai' && hasValidSolverPlan()) {
+    document.getElementById('modalSolver')?.classList.remove('active');
+    startAiPlayback();
+    return;
+  }
+
+  if (DECK_COUNT > 1) {
+    pendingDoubleSolverAction = action;
+    const confirmTextEl = document.getElementById('solverDoubleConfirmText');
+    if (confirmTextEl) {
+      const actionDesc = action === 'solvable_deal'
+        ? 'Finding a guaranteed solvable Double Russian Reserve deal'
+        : 'Searching a 104-card Double Russian Reserve board';
+      confirmTextEl.textContent = `${actionDesc} explores a much larger search space and may take several seconds. It runs safely in a background worker with strict time and memory caps so your browser will not freeze or crash, and you can cancel anytime.`;
+    }
+    setSolverStatus('');
+    syncSolverModalUI();
+    return;
+  }
+
+  executeSolverAction(action);
+}
+
+function confirmDoubleSolverAction() {
+  const action = pendingDoubleSolverAction;
+  pendingDoubleSolverAction = null;
+  if (!action) {
+    syncSolverModalUI();
+    return;
+  }
+  executeSolverAction(action);
+}
+
+function runSolverWorkerTask(payload, onProgress, onDone) {
+  if (typeof Worker === 'undefined') {
+    onDone({ type: 'error', error: 'Web Workers are not supported in this browser.' });
+    return;
+  }
+  terminateSolverWorker();
+  const reqId = ++solverRequestId;
+  solverBusy = true;
+  syncSolverModalUI();
+
+  let worker;
+  try {
+    worker = new Worker(SOLVER_WORKER_URL);
+  } catch (err) {
+    solverBusy = false;
+    syncSolverModalUI();
+    onDone({ type: 'error', error: 'Unable to start background solver worker.' });
+    return;
+  }
+
+  solverWorker = worker;
+  worker.onmessage = (e) => {
+    const data = e.data || {};
+    if (data.id !== reqId) return;
+    if (data.type === 'progress') {
+      if (onProgress) onProgress(data);
+      return;
+    }
+    terminateSolverWorker();
+    syncSolverModalUI();
+    onDone(data);
+  };
+  worker.onerror = () => {
+    if (solverRequestId !== reqId) return;
+    terminateSolverWorker();
+    syncSolverModalUI();
+    onDone({ type: 'error', error: 'Background solver failed to load.' });
+  };
+  worker.postMessage({ ...payload, id: reqId });
+}
+
+function executeSolverAction(action) {
+  const progressTextEl = document.getElementById('solverProgressText');
+  setSolverStatus('');
+
+  if (action === 'solvable_deal') {
+    if (progressTextEl) progressTextEl.textContent = 'Searching for a guaranteed solvable deal…';
+    const dealConfig = getCurrentDealConfig();
+    runSolverWorkerTask(
+      {
+        action: 'find_solvable_seed',
+        config: {
+          deckCount: DECK_COUNT,
+          tableauCount: TABLEAU_COUNT,
+          foundationCount: FOUNDATION_COUNT,
+          freeCells: dealConfig.freeCells,
+          columns: dealConfig.columns
+        },
+        maxAttempts: DECK_COUNT === 1 ? 60 : 12,
+        perDealMaxStates: DECK_COUNT === 1 ? 15000 : 18000,
+        perDealMaxMs: DECK_COUNT === 1 ? 400 : 1200,
+        totalBudgetMs: DECK_COUNT === 1 ? 6000 : 8000
+      },
+      (info) => {
+        if (progressTextEl) {
+          progressTextEl.textContent = `Checking deal ${info.attempt} of ${info.maxAttempts}…`;
+        }
+      },
+      (res) => {
+        if (res.type === 'error') {
+          setSolverStatus(res.error || 'Solver error.', true);
+          return;
+        }
+        if (res.status === 'found' && res.seed) {
+          document.getElementById('modalSolver')?.classList.remove('active');
+          start({ seed: res.seed });
+          const triesNote = res.attempts > 1 ? ` (checked ${res.attempts} deals)` : '';
+          showToast(`Loaded guaranteed solvable Deal #${res.seed}${triesNote}.`);
+        } else {
+          setSolverStatus(`Could not find a verified solvable deal within ${res.attempts || 0} tries. Try again.`, true);
+        }
+      }
+    );
+    return;
+  }
+
+  // 'find_move' or 'watch_ai'
+  if (progressTextEl) progressTextEl.textContent = 'Searching for a winning line…';
+  const boardSnapshot = {
+    tableau: tableau.map(p => p.map(c => ({ suit: c.suit, rank: c.rank, value: c.value, faceUp: !!c.faceUp }))),
+    hand: hand.map(c => (c ? { suit: c.suit, rank: c.rank, value: c.value, faceUp: true } : null)),
+    foundations: foundations.map(p => p.map(c => ({ suit: c.suit, rank: c.rank, value: c.value, faceUp: true })))
+  };
+
+  runSolverWorkerTask(
+    {
+      action: 'solve',
+      board: boardSnapshot,
+      deckCount: DECK_COUNT,
+      maxStates: DECK_COUNT === 1 ? 60000 : 45000,
+      maxDurationMs: DECK_COUNT === 1 ? 3000 : 4500
+    },
+    (info) => {
+      if (progressTextEl) {
+        progressTextEl.textContent = `Searching… ${info.visitedCount.toLocaleString()} positions checked`;
+      }
+    },
+    (res) => {
+      if (res.type === 'error') {
+        setSolverStatus(res.error || 'Solver error.', true);
+        return;
+      }
+      if (res.status === 'solved' && Array.isArray(res.moves) && res.moves.length > 0) {
+        activeSolverPlan = {
+          moves: res.moves,
+          index: 0,
+          boardSig: getBoardSignature()
+        };
+        document.getElementById('modalSolver')?.classList.remove('active');
+        syncSolverModalUI();
+
+        if (action === 'watch_ai') {
+          startAiPlayback();
+        } else {
+          const nextMove = activeSolverPlan.moves[0];
+          highlightSolverMove(nextMove);
+          const msg = `Winnable in ${res.moves.length} moves — ${formatSolverMove(nextMove)}.`;
+          announceHint(msg);
+          showToast(msg);
+        }
+      } else if (res.status === 'unsolvable') {
+        activeSolverPlan = null;
+        syncSolverModalUI();
+        setSolverStatus('No winning line exists from here even with perfect play — try Undo or Restart Deal.', true);
+      } else {
+        activeSolverPlan = null;
+        syncSolverModalUI();
+        const checked = res.visitedCount ? ` (${res.visitedCount.toLocaleString()} positions checked)` : '';
+        setSolverStatus(`Search limit reached${checked}. Try making a few more moves and searching again.`, true);
+      }
+    }
+  );
+}
+
+function executeSingleSolverMove(move) {
+  if (!move) return false;
+  isExecutingSolverMove = true;
+  let moved = false;
+  try {
+    if (move.type === 'hand_to_foundation') {
+      moved = executeMoveToFoundation(hand[move.handIdx], 'hand', move.handIdx, move.foundationIdx);
+    } else if (move.type === 'pile_to_foundation') {
+      const p = tableau[move.pileIdx];
+      moved = !!(p && p[move.cardIdx] && executeMoveToFoundation(p[move.cardIdx], 'pile', move.pileIdx, move.foundationIdx));
+    } else if (move.type === 'hand_to_tableau') {
+      moved = executeHandToPile(move.handIdx, move.destPileIdx);
+    } else if (move.type === 'pile_to_tableau') {
+      moved = executePileToPile(move.srcPileIdx, move.cardIdx, move.destPileIdx);
+    } else if (move.type === 'pile_to_hand') {
+      moved = executePileToHand(move.srcPileIdx, move.handIdx);
+    }
+  } finally {
+    isExecutingSolverMove = false;
+  }
+  return moved;
+}
+
+function stepSolverMove() {
+  document.getElementById('modalSolver')?.classList.remove('active');
+  if (isAiPlaying) stopAiPlayback(true);
+  if (!hasValidSolverPlan()) {
+    clearSolverSession();
+    showToast('Board changed — run Solver again for a fresh move.');
+    return false;
+  }
+  const move = activeSolverPlan.moves[activeSolverPlan.index];
+  const moved = executeSingleSolverMove(move);
+  if (!moved) {
+    clearSolverSession();
+    showToast('Solver plan out of sync — run Solver again.', 'error');
+    return false;
+  }
+  activeSolverPlan.index++;
+  activeSolverPlan.boardSig = getBoardSignature();
+  selected = null;
+  clearHints();
+  updateRunStatsUI();
+  render();
+
+  if (isWin() || activeSolverPlan.index >= activeSolverPlan.moves.length) {
+    clearSolverSession();
+    checkGameState();
+    return true;
+  }
+
+  syncSolverModalUI();
+  highlightSolverMove(activeSolverPlan.moves[activeSolverPlan.index]);
+  return true;
+}
+
+function startAiPlayback() {
+  if (!hasValidSolverPlan()) {
+    showSolverModal();
+    requestSolverAction('watch_ai');
+    return;
+  }
+  document.getElementById('modalSolver')?.classList.remove('active');
+  clearHints();
+  isAiPlaying = true;
+  syncAiPlaybackBar();
+
+  const tick = () => {
+    if (!isAiPlaying) return;
+    if (!hasValidSolverPlan()) {
+      clearSolverSession();
+      return;
+    }
+    const move = activeSolverPlan.moves[activeSolverPlan.index];
+    const moved = executeSingleSolverMove(move);
+    if (!moved) {
+      clearSolverSession();
+      showToast('AI playback stopped — board changed.', 'error');
+      return;
+    }
+    activeSolverPlan.index++;
+    activeSolverPlan.boardSig = getBoardSignature();
+    selected = null;
+    updateRunStatsUI();
+    render();
+
+    if (isWin() || activeSolverPlan.index >= activeSolverPlan.moves.length) {
+      clearSolverSession();
+      checkGameState();
+      return;
+    }
+
+    syncAiPlaybackBar();
+    aiPlaybackTimer = setTimeout(tick, 180);
+  };
+
+  aiPlaybackTimer = setTimeout(tick, 140);
 }
 
 /* --- INTERACTION --- */
@@ -2146,7 +2621,8 @@ if (resetStatsBtn) {
 
 [
   ['modalStats', closeStatsModal],
-  ['modalDeal', closeDealModal]
+  ['modalDeal', closeDealModal],
+  ['modalSolver', closeSolverModal]
 ].forEach(([id, closer]) => {
   const overlay = document.getElementById(id);
   if (overlay) {
@@ -2159,6 +2635,10 @@ if (resetStatsBtn) {
 const restartBtn = document.getElementById('restartBtn');
 if (restartBtn) {
   restartBtn.addEventListener('click', restartDeal);
+}
+const solverBtn = document.getElementById('solverBtn');
+if (solverBtn) {
+  solverBtn.addEventListener('click', showSolverModal);
 }
 const dealSeedStatBtn = document.getElementById('dealSeedStat');
 if (dealSeedStatBtn) {
@@ -2311,6 +2791,15 @@ document.addEventListener('keydown', (event) => {
       closeDealModal();
       return;
     }
+    const solverModal = document.getElementById('modalSolver');
+    if (solverModal?.classList.contains('active')) {
+      closeSolverModal();
+      return;
+    }
+    if (isAiPlaying) {
+      stopAiPlayback(true);
+      return;
+    }
     const loseModal = document.getElementById('modalLose');
     const keepPlayingBtn = document.getElementById('keepPlayingBtn');
     if (loseModal?.classList.contains('active') && keepPlayingBtn && !keepPlayingBtn.hidden) {
@@ -2359,7 +2848,7 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
-['autoBtn', 'giveUpBtn', 'restartBtn'].forEach((id) => {
+['autoBtn', 'giveUpBtn', 'restartBtn', 'solverBtn'].forEach((id) => {
   const actionBtn = document.getElementById(id);
   if (!actionBtn) return;
   actionBtn.addEventListener('click', () => {
@@ -2376,6 +2865,7 @@ window.addEventListener('focus', syncTimerPresence);
 window.addEventListener('blur', syncTimerPresence);
 document.addEventListener('visibilitychange', syncTimerPresence);
 window.addEventListener('pagehide', () => {
+  terminateSolverWorker();
   if (timerActive && !gameFinished) {
     const now = Date.now();
     elapsedMs += Math.max(0, now - lastTickTs);

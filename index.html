@@ -8,7 +8,7 @@
   <meta name="color-scheme" content="light dark" />
   <meta name="theme-color" content="#205c36" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#133622" media="(prefers-color-scheme: dark)" />
-  <link rel="stylesheet" href="solitaire.css?v=0.2.45" />
+  <link rel="stylesheet" href="solitaire.css?v=0.2.47" />
 </head>
 <body class="suit-style-normal">
   <header>
@@ -53,6 +53,7 @@
       <button id="rulesBtn" title="View rules">Rules</button>
       <button id="statsBtn" title="View stats">Stats</button>
       <button id="restartBtn" title="Restart current deal from move 0">Restart Deal</button>
+      <button id="solverBtn" title="AI Solver / Cheat tools">Solver</button>
       <button id="autoBtn">Auto</button>
       <button id="giveUpBtn">Give Up</button>
     </div>
@@ -172,9 +173,50 @@
       </div>
       <div class="modal-actions">
         <button onclick="start()">New Random Deal</button>
+        <button id="dealSolvableBtn" onclick="requestSolvableDealFromDealModal()">New Solvable Deal</button>
         <button onclick="closeDealModal()">Close</button>
       </div>
     </div>
+  </div>
+
+  <div id="modalSolver" class="modal-overlay">
+    <div class="modal-box" style="max-width: 390px; width: 92%;">
+      <h2>AI Solver (Cheat)</h2>
+      <p class="solver-note">Peeks at face-down cards to search for a guaranteed winning line. Runs in a background worker so your browser stays responsive.</p>
+
+      <div id="solverDoubleConfirm" class="solver-warning" hidden>
+        <p id="solverDoubleConfirmText">This search may take several seconds. It is safely time-capped and runs in a background worker so it will not freeze or crash your browser, and you can cancel anytime.</p>
+        <div class="modal-actions" style="margin-top: 10px;">
+          <button id="solverConfirmProceedBtn" onclick="confirmDoubleSolverAction()">Continue Search</button>
+          <button onclick="cancelDoubleSolverConfirm()">Cancel</button>
+        </div>
+      </div>
+
+      <div id="solverProgress" class="solver-progress" hidden>
+        <p id="solverProgressText">Searching…</p>
+        <div class="modal-actions" style="margin-top: 8px;">
+          <button class="btn-danger" onclick="cancelSolverSearch()">Cancel Search</button>
+        </div>
+      </div>
+
+      <p id="solverStatusText" class="solver-status" aria-live="polite"></p>
+
+      <div id="solverMainActions" class="modal-actions" style="margin-top: 12px;">
+        <button id="solverFindMoveBtn" onclick="requestSolverAction('find_move')">Find Winning Move</button>
+        <button id="solverStepBtn" onclick="stepSolverMove()" hidden>Step 1 Move</button>
+        <button id="solverWatchBtn" onclick="requestSolverAction('watch_ai')">Watch AI Finish</button>
+        <button id="solverNewDealBtn" onclick="requestSolverAction('solvable_deal')">New Solvable Deal</button>
+        <button onclick="closeSolverModal()">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="aiPlaybackBar" class="ai-playback-bar" hidden>
+    <span id="aiPlaybackStatus">AI ready</span>
+    <button id="aiBarStepBtn" onclick="stepSolverMove()">Step</button>
+    <button id="aiBarWatchBtn" onclick="startAiPlayback()">Watch</button>
+    <button id="aiBarStopBtn" onclick="stopAiPlayback(true)" class="btn-danger" hidden>Stop AI</button>
+    <button id="aiBarCloseBtn" onclick="clearSolverSession()" aria-label="Dismiss AI controls">✕</button>
   </div>
 
   <div id="rulesModal" class="rules-modal hidden">
@@ -223,10 +265,10 @@
     </div>
   </div>
 
-  <script type="module" src="solitaire-firebase.js?v=0.2.45"></script>
+  <script type="module" src="solitaire-firebase.js?v=0.2.47"></script>
   <script>
     window.SOLITAIRE_CONFIG = {
-      appVersion: "v0.2.45",
+      appVersion: "v0.2.47",
       gameMode: "russian_reserve",
       deckCount: 1,
       tableauCount: 7,
@@ -299,6 +341,6 @@
       }
     };
   </script>
-  <script src="solitaire.js?v=0.2.45"></script>
+  <script src="solitaire.js?v=0.2.47"></script>
 </body>
 </html>
