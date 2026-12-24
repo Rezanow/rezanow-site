@@ -515,7 +515,7 @@
   }
 
   function createSeededRng(seedStr) {
-    let a = hashSeedToUint32(seedStr) || 1;
+    let a = hashSeedToUint32(seedStr) || 0x9e3779b9;
     return function () {
       a = (a + 0x6D2B79F5) >>> 0;
       let t = Math.imul(a ^ (a >>> 15), 1 | a);

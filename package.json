@@ -2,12 +2,6 @@
   "name": "rezanow-site",
   "version": "1.0.1",
   "description": "",
-  "dependencies": {
-    "corepack": "^0.34.6",
-    "http-server": "^14.1.1",
-    "jsdom": "^28.1.0",
-    "npm": "^11.9.0"
-  },
   "devDependencies": {
     "@playwright/test": "^1.58.2",
     "playwright": "^1.58.2",

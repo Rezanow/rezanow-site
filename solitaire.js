@@ -713,6 +713,7 @@ function playCustomDeal() {
 }
 
 function restartDeal() {
+  clearSolverSession();
   clearHints();
   if (currentSeed) {
     const seedToReplay = currentSeed;
@@ -1452,7 +1453,6 @@ function getMoveAvailabilityState({ state = null, checkReachability = true } = {
   const gameState = state || { tableau, hand, foundations };
   const legalMoves = enumerateMoves({
     includeCellShuffles: true,
-    includeAllCellMoves: true,
     state: gameState
   });
 
@@ -1679,6 +1679,7 @@ let activeSolverPlan = null;
 let aiPlaybackTimer = null;
 let isAiPlaying = false;
 let isExecutingSolverMove = false;
+let aiPlaybackDirty = false;
 
 function getBoardSignature() {
   const fSig = foundations.map(f => (f.length ? `${f[f.length - 1].suit}${f[f.length - 1].value}` : '_')).join(',');
@@ -1755,9 +1756,14 @@ function stopAiPlayback(keepBar = false) {
     aiPlaybackTimer = null;
   }
   isAiPlaying = false;
+  if (aiPlaybackDirty) {
+    aiPlaybackDirty = false;
+    persistGameState();
+  }
   if (!keepBar) {
     const bar = document.getElementById('aiPlaybackBar');
     if (bar) bar.hidden = true;
+    document.body.classList.remove('ai-bar-visible');
   } else {
     syncAiPlaybackBar();
   }
@@ -1784,9 +1790,11 @@ function syncAiPlaybackBar() {
   const hasPlan = hasValidSolverPlan();
   if (!hasPlan && !isAiPlaying) {
     bar.hidden = true;
+    document.body.classList.remove('ai-bar-visible');
     return;
   }
   bar.hidden = false;
+  document.body.classList.add('ai-bar-visible');
   const remaining = hasPlan ? (activeSolverPlan.moves.length - activeSolverPlan.index) : 0;
   const statusEl = document.getElementById('aiPlaybackStatus');
   const stepBtn = document.getElementById('aiBarStepBtn');
@@ -2107,6 +2115,7 @@ function startAiPlayback() {
   document.getElementById('modalSolver')?.classList.remove('active');
   clearHints();
   isAiPlaying = true;
+  aiPlaybackDirty = false;
   syncAiPlaybackBar();
 
   const tick = () => {
@@ -2116,12 +2125,20 @@ function startAiPlayback() {
       return;
     }
     const move = activeSolverPlan.moves[activeSolverPlan.index];
-    const moved = executeSingleSolverMove(move);
+    let moved = false;
+    const previousSuppress = suppressPersistenceWrites;
+    suppressPersistenceWrites = true;
+    try {
+      moved = executeSingleSolverMove(move);
+    } finally {
+      suppressPersistenceWrites = previousSuppress;
+    }
     if (!moved) {
       clearSolverSession();
       showToast('AI playback stopped — board changed.', 'error');
       return;
     }
+    aiPlaybackDirty = true;
     activeSolverPlan.index++;
     activeSolverPlan.boardSig = getBoardSignature();
     selected = null;
@@ -2175,6 +2192,7 @@ function getDraggingCardElements(type, idx, cardIdx, fallbackEl) {
 }
 
 function handleDragStart(e, type, idx, cardIdx) {
+  if (isAiPlaying) stopAiPlayback(true);
   clearHints();
   if (type === 'pile' && !tableau[idx][cardIdx].faceUp) { e.preventDefault(); return; }
   dragSource = { type, idx, cardIdx };
@@ -2216,6 +2234,7 @@ function resetTouchInteraction() {
 }
 
 function handleTouchStart(e, type, idx, cardIdx) {
+  if (isAiPlaying) stopAiPlayback(true);
   clearHints();
   if (type === 'pile' && !tableau[idx][cardIdx].faceUp) return;
   const touch = e.touches[0];
@@ -2346,6 +2365,7 @@ function commitMove(targetType, targetIdx) {
 }
 
 function cardClick(type, idx, cardIdx) {
+  if (isAiPlaying) stopAiPlayback(true);
   clearHints();
   if (selected) {
     let success = false;
@@ -2496,15 +2516,26 @@ function render() {
   });
 }
 
+let lastFitMetrics = {
+  headerH: null,
+  cardW: null,
+  cardH: null,
+  stackGap: null,
+  colGap: null
+};
+
 function fit() {
   const app = document.querySelector('.app');
-  if (!app) return;
+  if (!app) return false;
 
   const availW = app.clientWidth;
   const headerEl = document.querySelector('header');
   if (headerEl) {
     const hh = Math.ceil(headerEl.getBoundingClientRect().height);
-    document.documentElement.style.setProperty('--header-h', hh + "px");
+    if (hh !== lastFitMetrics.headerH) {
+      lastFitMetrics.headerH = hh;
+      document.documentElement.style.setProperty('--header-h', hh + "px");
+    }
   }
 
   const baseW = 84;
@@ -2542,10 +2573,29 @@ function fit() {
   }
   const cg = Math.round(Math.min(16, Math.max(2, baseColGap * s * zoomLevel)));
 
-  document.documentElement.style.setProperty('--card-w', w + "px");
-  document.documentElement.style.setProperty('--card-h', h + "px");
-  document.documentElement.style.setProperty('--stack-gap', g + "px");
-  document.documentElement.style.setProperty('--col-gap', cg + "px");
+  const cardMetricsChanged =
+    w !== lastFitMetrics.cardW ||
+    h !== lastFitMetrics.cardH ||
+    g !== lastFitMetrics.stackGap ||
+    cg !== lastFitMetrics.colGap;
+
+  if (w !== lastFitMetrics.cardW) {
+    lastFitMetrics.cardW = w;
+    document.documentElement.style.setProperty('--card-w', w + "px");
+  }
+  if (h !== lastFitMetrics.cardH) {
+    lastFitMetrics.cardH = h;
+    document.documentElement.style.setProperty('--card-h', h + "px");
+  }
+  if (g !== lastFitMetrics.stackGap) {
+    lastFitMetrics.stackGap = g;
+    document.documentElement.style.setProperty('--stack-gap', g + "px");
+  }
+  if (cg !== lastFitMetrics.colGap) {
+    lastFitMetrics.colGap = cg;
+    document.documentElement.style.setProperty('--col-gap', cg + "px");
+  }
+  return cardMetricsChanged;
 }
 
 let fitRaf = 0;
@@ -2553,8 +2603,9 @@ function scheduleFit() {
   if (fitRaf) return;
   fitRaf = requestAnimationFrame(() => {
     fitRaf = 0;
-    fit();
-    render();
+    if (fit()) {
+      render();
+    }
   });
 }
 
@@ -2562,6 +2613,7 @@ function scheduleFit() {
 document.getElementById("undoBtn").onclick = undo;
 document.getElementById("autoBtn").onclick = autoPlay;
 document.getElementById("giveUpBtn").onclick = () => {
+  clearSolverSession();
   if (hasActiveRunToRecordAsLoss() && !runResultRecorded) recordGameResult('loss');
   setLoseModalContent({
     title: 'Out of Moves',
@@ -2661,11 +2713,10 @@ window.addEventListener('resize', scheduleFit, { passive: true });
 window.addEventListener('orientationchange', scheduleFit, { passive: true });
 if (window.visualViewport) {
   visualViewport.addEventListener('resize', scheduleFit, { passive: true });
-  visualViewport.addEventListener('scroll', scheduleFit, { passive: true });
 }
 try {
   const ro = new ResizeObserver(() => scheduleFit());
-  ro.observe(document.body);
+  ro.observe(document.querySelector('.app') || document.body);
 } catch (e) {}
 
 if (HAS_DEAL_VARIANTS) {
