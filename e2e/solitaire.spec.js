@@ -234,43 +234,33 @@ test.describe('Russian Reserve regression tests', () => {
     await expect(page.locator('.card.hint-legal')).toHaveCount(1);
   });
 
-  test('export produces compact save and rejected import does not corrupt existing localStorage', async ({ page }) => {
+  test('export and import save UI are removed while localStorage auto-save persists across reloads', async ({ page }) => {
     await page.goto('/');
+    await expect(page.locator('#exportBtn')).toHaveCount(0);
+    await expect(page.locator('#importBtn')).toHaveCount(0);
+    await expect(page.locator('#modalExport')).toHaveCount(0);
+    await expect(page.locator('#modalImport')).toHaveCount(0);
+
     await page.evaluate(() => {
       start();
-      // Make a move so historyStack is non-empty
-      for (let i = 0; i < 7; i++) {
-        if (tableau[i].length && executePileToHand(i, 0)) break;
-      }
+      hand[0] = null;
+      executePileToHand(0, 0);
     });
+    const beforeReload = await page.evaluate(() => ({
+      seed: currentSeed,
+      moveCount,
+      hand0: hand[0] ? `${hand[0].rank}${hand[0].suit}` : null,
+    }));
+    expect(beforeReload.moveCount).toBe(1);
+    expect(beforeReload.hand0).toBeTruthy();
 
-    const originalSaved = await page.evaluate(() => localStorage.getItem(GAME_STATE_KEY));
-    const exportedCode = await page.evaluate(() => {
-      exportSave();
-      return document.getElementById('exportSaveData').value;
-    });
-
-    const decodedExport = await page.evaluate((code) => JSON.parse(decodeURIComponent(atob(code))), exportedCode);
-    expect(decodedExport.historyStack).toEqual([]);
-
-    // Incompatible import (cells0 variant with a card in hand[0]) must fail without clobbering localStorage
-    const badImportError = await page.evaluate(() => {
-      const badState = {
-        tableau: [[], [], [], [], [], [], []],
-        foundations: [[], [], [], []],
-        hand: [{ suit: '♠', rank: 'A', value: 1, faceUp: true }],
-        currentDealVariantKey: 'cells0',
-      };
-      try {
-        applyImportedSaveState(badState);
-        return null;
-      } catch (e) {
-        return e.message;
-      }
-    });
-    expect(badImportError).toBeTruthy();
-    const afterBadImport = await page.evaluate(() => localStorage.getItem(GAME_STATE_KEY));
-    expect(afterBadImport).toBe(originalSaved);
+    await page.reload();
+    const afterReload = await page.evaluate(() => ({
+      seed: currentSeed,
+      moveCount,
+      hand0: hand[0] ? `${hand[0].rank}${hand[0].suit}` : null,
+    }));
+    expect(afterReload).toEqual(beforeReload);
   });
 
   test('loadStatsHistory sanitizes malformed entries without losing valid stats', async ({ page }) => {
@@ -437,7 +427,7 @@ test.describe('UX polish features', () => {
     await expect(page.locator('#toastBanner')).toHaveText('Stats cleared.');
   });
 
-  test('Escape and backdrop clicks close Stats, Export, Import, and Rules modals', async ({ page }) => {
+  test('Escape and backdrop clicks close Stats, Deal, and Rules modals', async ({ page }) => {
     await page.goto('/');
 
     await page.locator('#statsBtn').click();
@@ -450,15 +440,10 @@ test.describe('UX polish features', () => {
     await page.keyboard.press('Escape');
     await expect(page.locator('#rulesModal')).toHaveClass(/hidden/);
 
-    await page.locator('#exportBtn').click();
-    await expect(page.locator('#modalExport')).toHaveClass(/active/);
-    await page.locator('#modalExport').click({ position: { x: 5, y: 5 } });
-    await expect(page.locator('#modalExport')).not.toHaveClass(/active/);
-
-    await page.locator('#importBtn').click();
-    await expect(page.locator('#modalImport')).toHaveClass(/active/);
-    await page.locator('#modalImport').click({ position: { x: 5, y: 5 } });
-    await expect(page.locator('#modalImport')).not.toHaveClass(/active/);
+    await page.locator('#dealSeedStat').click();
+    await expect(page.locator('#modalDeal')).toHaveClass(/active/);
+    await page.locator('#modalDeal').click({ position: { x: 5, y: 5 } });
+    await expect(page.locator('#modalDeal')).not.toHaveClass(/active/);
   });
 
   test('keyboard shortcuts (H, A, Ctrl+Z) work in play and are ignored in form fields', async ({ page }) => {
@@ -497,10 +482,13 @@ test.describe('UX polish features', () => {
     expect(await page.evaluate(() => foundations[0].length)).toBe(1);
     await expect(page.locator('#modalLose')).not.toHaveClass(/active/);
 
-    // Invalid import uses non-blocking toast instead of alert() and typing 'h'/'a' doesn't trigger shortcuts
-    await page.locator('#importBtn').click();
-    await page.locator('#importSaveData').fill('haha-invalid');
-    await page.locator('#modalImport button', { hasText: 'Import' }).click();
+    // Typing 'h'/'a' inside form inputs does not trigger game shortcuts, and invalid submit uses non-blocking toast
+    await page.locator('#dealSeedStat').click();
+    await page.locator('#customDealSeedInput').click();
+    await page.keyboard.type('ha');
+    expect(await page.evaluate(() => foundations[0].length)).toBe(1);
+    await page.locator('#customDealSeedInput').fill('');
+    await page.locator('#modalDeal button', { hasText: 'Play Deal' }).click();
     await expect(page.locator('#toastBanner')).toHaveClass(/toast-error/);
     expect(dialogs).toEqual([]);
   });
@@ -619,7 +607,7 @@ test.describe('Dark mode high-contrast preservation', () => {
       const hearts = document.querySelector('.card.face.suit-hearts');
       const diamonds = document.querySelector('.card.face.suit-diamonds');
       const clubs = document.querySelector('.card.face.suit-clubs');
-      const exportModalBox = document.querySelector('#modalExport .modal-box');
+      const modalBox = document.querySelector('#modalDeal .modal-box');
       return {
         metaContent: meta ? meta.getAttribute('content') : null,
         rootScheme,
@@ -628,8 +616,8 @@ test.describe('Dark mode high-contrast preservation', () => {
         heartsBg: getComputedStyle(hearts).backgroundColor,
         diamondsBg: getComputedStyle(diamonds).backgroundColor,
         clubsBg: getComputedStyle(clubs).backgroundColor,
-        exportModalBg: getComputedStyle(exportModalBox).backgroundColor,
-        exportModalColor: getComputedStyle(exportModalBox).color,
+        modalBg: getComputedStyle(modalBox).backgroundColor,
+        modalColor: getComputedStyle(modalBox).color,
       };
     });
 
@@ -641,8 +629,8 @@ test.describe('Dark mode high-contrast preservation', () => {
     expect(styles.diamondsBg).toBe('rgb(255, 213, 79)');
     expect(styles.clubsBg).toBe('rgb(18, 125, 85)');
     expect(new Set([styles.spadesBg, styles.heartsBg, styles.diamondsBg, styles.clubsBg]).size).toBe(4);
-    expect(styles.exportModalBg).toBe('rgb(30, 36, 33)');
-    expect(styles.exportModalColor).toBe('rgb(238, 243, 239)');
+    expect(styles.modalBg).toBe('rgb(30, 36, 33)');
+    expect(styles.modalColor).toBe('rgb(238, 243, 239)');
   });
 });
 

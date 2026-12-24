@@ -372,13 +372,6 @@ button#giveUpBtn { background: #ef9a9a; color: #b71c1c; }
 
 .modal-box h2 { margin-top: 0; color: #205c36; }
 #modalLoseTitle { color: #b71c1c; }
-.modal-box textarea {
-  background: #fff;
-  color: #111;
-  border: 1px solid #bbb;
-  border-radius: 4px;
-  padding: 6px;
-}
 .modal-actions { margin-top: 20px; display: flex; gap: 10px; justify-content: center; }
 .modal-actions button { background: #205c36; color: white; padding: 10px 20px; font-size: 14px; }
 
@@ -872,7 +865,6 @@ body.suit-style-cb-corners {
   }
   .modal-box h2 { color: #6ee7a0; }
   #modalLoseTitle { color: #ff8a80; }
-  .modal-box textarea,
   .deal-input-row input,
   .stats-filter select {
     background: #2a332e;

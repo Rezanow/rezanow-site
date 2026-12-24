@@ -215,7 +215,6 @@ function zoomOut() {
 }
 
 const MAX_PERSISTED_HISTORY = 150;
-const IMPORT_APPLY_PENDING_KEY = 'RS_IMPORT_APPLY_PENDING';
 const TIMER_PERSIST_INTERVAL_TICKS = 30;
 let suppressPersistenceWrites = false;
 let timerTicksSincePersist = 0;
@@ -362,42 +361,6 @@ function loadPersistedGameState() {
   } catch (e) {
     return false;
   }
-}
-
-function applyImportedSaveState(rawPayload, options = {}) {
-  const { reloadAfterImport = false } = options;
-  const parsed = typeof rawPayload === 'string' ? JSON.parse(rawPayload) : rawPayload;
-  if (!isValidGameState(parsed)) {
-    throw new Error('Invalid save format');
-  }
-
-  const previousSuppress = suppressPersistenceWrites;
-  suppressPersistenceWrites = true;
-  let applied = false;
-  try {
-    applied = applyHydratedGameState(parsed);
-  } finally {
-    suppressPersistenceWrites = previousSuppress;
-  }
-
-  if (!applied) {
-    throw new Error('Imported save is incompatible with current deal configuration');
-  }
-
-  persistGameState();
-  if (reloadAfterImport) {
-    localStorage.setItem(IMPORT_APPLY_PENDING_KEY, '1');
-  } else {
-    localStorage.removeItem(IMPORT_APPLY_PENDING_KEY);
-  }
-
-  closeModals();
-  clearHints();
-  updateRunStatsUI();
-  lastTickTs = Date.now();
-  fit();
-  render();
-  syncTimerPresence();
 }
 
 function formatDuration(ms) {
@@ -639,111 +602,6 @@ function renderStatsModal() {
     <span>Avg moves (wins)</span><strong>${stats.avgMovesOnWins}</strong>
     <span>Avg time (wins)</span><strong>${formatDuration(stats.avgTimeOnWins)}</strong>
   `;
-}
-
-function exportSave() {
-  if (timerActive && !gameFinished) {
-    const now = Date.now();
-    elapsedMs += Math.max(0, now - lastTickTs);
-    lastTickTs = now;
-  }
-
-  const gameState = buildSnapshotPayload([]);
-
-  if (!isValidGameState(gameState)) {
-    showToast("Unable to export: game state is invalid.", "error");
-    return;
-  }
-
-  const encoded = btoa(encodeURIComponent(JSON.stringify(gameState)));
-  document.getElementById('exportSaveData').value = encoded;
-  document.getElementById('modalExport').classList.add('active');
-}
-
-async function copyExportData() {
-  const input = document.getElementById('exportSaveData');
-  const btn = document.getElementById('copyExportBtn');
-  const oldText = btn.textContent;
-
-  const setButtonTextTemporarily = (text) => {
-    btn.textContent = text;
-    setTimeout(() => { btn.textContent = oldText; }, 2000);
-  };
-
-  if (!input.value.trim()) {
-    setButtonTextTemporarily("No code yet");
-    return;
-  }
-
-  let copied = false;
-  if (window.isSecureContext && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-    try {
-      await navigator.clipboard.writeText(input.value);
-      copied = true;
-    } catch (e) {
-      copied = false;
-    }
-  }
-
-  if (!copied) {
-    try {
-      input.focus();
-      input.select();
-      input.setSelectionRange(0, input.value.length);
-      copied = document.execCommand('copy');
-    } catch (e) {
-      copied = false;
-    }
-  }
-
-  setButtonTextTemporarily(copied ? "Copied!" : "Copy failed");
-}
-
-function showImportModal() {
-  document.getElementById('importSaveData').value = '';
-  document.getElementById('modalImport').classList.add('active');
-}
-
-function importSave() {
-  const input = document.getElementById('importSaveData').value.trim();
-  if (!input) return;
-
-  try {
-    let normalized = input.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
-    const paddingLength = normalized.length % 4;
-    if (paddingLength) {
-      normalized += '='.repeat(4 - paddingLength);
-    }
-
-    const decoded = decodeURIComponent(atob(normalized));
-    const parsed = JSON.parse(decoded);
-
-    let gameStateToImport = null;
-    if (isValidGameState(parsed)) {
-      gameStateToImport = parsed;
-    } else if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.gameState !== undefined) {
-      if (!isValidGameState(parsed.gameState)) {
-        throw new Error("Invalid save format");
-      }
-      gameStateToImport = parsed.gameState;
-    } else {
-      throw new Error("Invalid save format");
-    }
-
-    applyImportedSaveState(gameStateToImport);
-    renderStatsModal();
-    showToast("Save imported successfully (game only).");
-  } catch (e) {
-    showToast("Invalid save data. Please check the code and try again.", "error");
-  }
-}
-
-function closeExportModal() {
-  document.getElementById('modalExport').classList.remove('active');
-}
-
-function closeImportModal() {
-  document.getElementById('modalImport').classList.remove('active');
 }
 
 function makeDeck() {
@@ -2288,8 +2146,6 @@ if (resetStatsBtn) {
 
 [
   ['modalStats', closeStatsModal],
-  ['modalExport', closeExportModal],
-  ['modalImport', closeImportModal],
   ['modalDeal', closeDealModal]
 ].forEach(([id, closer]) => {
   const overlay = document.getElementById(id);
@@ -2335,16 +2191,11 @@ if (HAS_DEAL_VARIANTS) {
 }
 loadZoomLevel();
 
-const hasImportApplyPending = localStorage.getItem(IMPORT_APPLY_PENDING_KEY) === '1';
-if (hasImportApplyPending) {
-  suppressPersistenceWrites = true;
-}
-
 const startupParams = new URLSearchParams(window.location.search);
 const urlSeed = normalizeSeed(startupParams.get('deal') || startupParams.get('seed'));
 const urlVariant = startupParams.get('variant');
 
-if (urlSeed && !hasImportApplyPending) {
+if (urlSeed) {
   const desiredVariant = (HAS_DEAL_VARIANTS && urlVariant && DEAL_VARIANTS[urlVariant])
     ? urlVariant
     : null;
@@ -2374,10 +2225,6 @@ if (urlSeed && !hasImportApplyPending) {
   restorePostLoadModalState();
 } else {
   start();
-}
-if (hasImportApplyPending) {
-  localStorage.removeItem(IMPORT_APPLY_PENDING_KEY);
-  suppressPersistenceWrites = false;
 }
 renderStatsModal();
 
@@ -2457,16 +2304,6 @@ document.addEventListener('keydown', (event) => {
     const statsModal = document.getElementById('modalStats');
     if (statsModal?.classList.contains('active')) {
       closeStatsModal();
-      return;
-    }
-    const exportModal = document.getElementById('modalExport');
-    if (exportModal?.classList.contains('active')) {
-      closeExportModal();
-      return;
-    }
-    const importModal = document.getElementById('modalImport');
-    if (importModal?.classList.contains('active')) {
-      closeImportModal();
       return;
     }
     const dealModal = document.getElementById('modalDeal');
