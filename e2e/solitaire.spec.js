@@ -17,7 +17,7 @@ test.describe('Russian Reserve regression tests', () => {
     });
 
     await page.goto('/');
-    await expect(page.locator('#appVersion')).toHaveText('v0.2.48');
+    await expect(page.locator('#appVersion')).toHaveText('v0.2.49');
     const dealSummary = await page.evaluate(() => ({
       totalCards: tableau.reduce((n, p) => n + p.length, 0) + hand.filter(Boolean).length + foundations.reduce((n, p) => n + p.length, 0),
       cardWidth: parseFloat(getComputedStyle(document.querySelector('.card')).width),
@@ -337,7 +337,7 @@ test.describe('Double Russian Reserve regression tests', () => {
     });
 
     await page.goto('/double_russian_reserve.html');
-    await expect(page.locator('#appVersion')).toHaveText('v0.1.12');
+    await expect(page.locator('#appVersion')).toHaveText('v0.1.13');
     const dealSummary = await page.evaluate(() => ({
       totalCards: tableau.reduce((n, p) => n + p.length, 0) + hand.filter(Boolean).length + foundations.reduce((n, p) => n + p.length, 0),
       cardWidth: parseFloat(getComputedStyle(document.querySelector('.card')).width),
@@ -499,7 +499,7 @@ test.describe('UX polish features', () => {
     expect(href).toBe('double_russian_reserve.html');
     await page.locator('a.header-link-btn', { hasText: 'Double Russian Reserve' }).click();
     await expect(page).toHaveURL(/\/double_russian_reserve(\.html)?$/);
-    await expect(page.locator('#appVersion')).toHaveText('v0.1.12');
+    await expect(page.locator('#appVersion')).toHaveText('v0.1.13');
   });
 });
 
@@ -929,5 +929,139 @@ test.describe('AI Solver (Web Worker)', () => {
     await expect(page.locator('#aiBarStopBtn')).toBeHidden();
     await expect(page.locator('#aiBarStepBtn')).toBeVisible();
   });
+
+  test('scheduleFit preserves active highlights when dimensions do not change and toast clears AI playback bar', async ({ page }) => {
+    await page.goto('/');
+    await page.evaluate(() => {
+      const r = ['', 'A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+      const mk = (suit, value, faceUp = true) => ({ suit, rank: r[value], value, faceUp });
+      const mkRun = (suit, from, to) => {
+        const out = [];
+        for (let v = from; v <= to; v++) out.push(mk(suit, v, true));
+        return out;
+      };
+
+      foundations = [
+        mkRun('♣', 1, 13),
+        mkRun('♥', 1, 13),
+        mkRun('♦', 1, 9),
+        mkRun('♠', 1, 10),
+      ];
+      hand = [null, null, null];
+      tableau = [
+        [mk('♠', 13, false), mk('♠', 12, true), mk('♠', 11, true), mk('♦', 10, true)],
+        [mk('♦', 13, false), mk('♦', 12, true), mk('♦', 11, true)],
+        [], [], [], [], [],
+      ];
+      historyStack = [];
+      moveCount = 0;
+      gameFinished = false;
+      runResultRecorded = false;
+      clearSolverSession();
+      render();
+    });
+
+    await page.locator('#solverBtn').click();
+    await page.locator('#solverFindMoveBtn').click();
+
+    await expect(page.locator('#aiPlaybackBar')).toBeVisible({ timeout: 10000 });
+    await expect(page.locator('#toastBanner')).toHaveClass(/visible/);
+    await expect(page.locator('.card.hint-legal')).toHaveCount(1);
+    await expect(page.locator('.hint-target')).toHaveCount(1);
+
+    // Toast must be lifted above the AI playback bar without overlapping it
+    const overlapCheck = await page.evaluate(() => {
+      const toastRect = document.getElementById('toastBanner').getBoundingClientRect();
+      const barRect = document.getElementById('aiPlaybackBar').getBoundingClientRect();
+      return {
+        hasBodyClass: document.body.classList.contains('ai-bar-visible'),
+        toastBottom: toastRect.bottom,
+        barTop: barRect.top,
+      };
+    });
+    expect(overlapCheck.hasBodyClass).toBe(true);
+    expect(overlapCheck.toastBottom).toBeLessThanOrEqual(overlapCheck.barTop + 1);
+
+    // Triggering scheduleFit without changing card dimensions must NOT wipe active highlights
+    await page.evaluate(async () => {
+      scheduleFit();
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    await expect(page.locator('.card.hint-legal')).toHaveCount(1);
+    await expect(page.locator('.hint-target')).toHaveCount(1);
+  });
+
+  test('Watch AI batches localStorage writes and Give Up stops playback cleanly', async ({ page }) => {
+    await page.goto('/');
+    await page.evaluate(() => {
+      const r = ['', 'A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+      const mk = (suit, value, faceUp = true) => ({ suit, rank: r[value], value, faceUp });
+      const mkRun = (suit, from, to) => {
+        const out = [];
+        for (let v = from; v <= to; v++) out.push(mk(suit, v, true));
+        return out;
+      };
+
+      foundations = [
+        mkRun('♣', 1, 13),
+        mkRun('♥', 1, 13),
+        mkRun('♦', 1, 9),
+        mkRun('♠', 1, 10),
+      ];
+      hand = [null, null, null];
+      tableau = [
+        [mk('♠', 13, false), mk('♠', 12, true), mk('♠', 11, true), mk('♦', 10, true)],
+        [mk('♦', 13, false), mk('♦', 12, true), mk('♦', 11, true)],
+        [], [], [], [], [],
+      ];
+      historyStack = [];
+      moveCount = 0;
+      gameFinished = false;
+      runResultRecorded = false;
+      clearSolverSession();
+      render();
+    });
+
+    await page.locator('#solverBtn').click();
+    await page.locator('#solverFindMoveBtn').click();
+    await expect(page.locator('#aiPlaybackBar')).toBeVisible({ timeout: 10000 });
+
+    // Count localStorage writes to GAME_STATE_KEY during Watch AI playback
+    await page.evaluate(() => {
+      window.__stateWrites = 0;
+      const origSetItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, v) {
+        if (k === GAME_STATE_KEY) window.__stateWrites++;
+        return origSetItem.call(this, k, v);
+      };
+    });
+
+    await page.locator('#aiBarWatchBtn').click();
+
+    // Wait until at least 2 moves have been played by Watch AI
+    await page.waitForFunction(() => moveCount >= 2 && isAiPlaying, null, { timeout: 5000 });
+    const writesDuringPlayback = await page.evaluate(() => window.__stateWrites);
+    expect(writesDuringPlayback).toBe(0);
+
+    // Give Up must immediately halt Watch AI, flush state once, and hide the bar
+    await page.locator('#giveUpBtn').click();
+    await expect(page.locator('#modalLose')).toHaveClass(/active/);
+    await expect(page.locator('#aiPlaybackBar')).toBeHidden();
+
+    const afterGiveUp = await page.evaluate(() => ({
+      isAiPlaying,
+      moves: moveCount,
+      writes: window.__stateWrites,
+      hasBodyClass: document.body.classList.contains('ai-bar-visible'),
+    }));
+    expect(afterGiveUp.isAiPlaying).toBe(false);
+    expect(afterGiveUp.hasBodyClass).toBe(false);
+    expect(afterGiveUp.writes).toBeGreaterThanOrEqual(1);
+
+    // Confirm no stray AI ticks fire after Give Up
+    await page.waitForTimeout(350);
+    expect(await page.evaluate(() => moveCount)).toBe(afterGiveUp.moves);
+  });
 });
+
 
