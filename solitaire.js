@@ -145,6 +145,7 @@ let timerActive = false;
 let gameFinished = false;
 let runResultRecorded = false;
 let currentSeed = null;
+let deadEndNoticeDismissed = false;
 
 function normalizeSeed(rawSeed) {
   if (rawSeed === null || rawSeed === undefined) return null;
@@ -346,6 +347,7 @@ function applyHydratedGameState(parsed) {
   gameFinished = !!parsed.gameFinished;
   runResultRecorded = !!parsed.runResultRecorded;
   currentSeed = normalizeSeed(parsed.currentSeed);
+  deadEndNoticeDismissed = false;
   selected = null;
   return true;
 }
@@ -469,6 +471,7 @@ function resetRunStats() {
   elapsedMs = 0;
   gameFinished = false;
   runResultRecorded = false;
+  deadEndNoticeDismissed = false;
   timerActive = false;
   lastTickTs = Date.now();
   updateRunStatsUI();
@@ -918,6 +921,7 @@ function undo() {
     moveCount = Number.isFinite(prev.moveCount) ? prev.moveCount : moveCount;
     gameFinished = typeof prev.gameFinished === 'boolean' ? prev.gameFinished : false;
     runResultRecorded = runResultRecorded || (typeof prev.runResultRecorded === 'boolean' ? prev.runResultRecorded : false);
+    deadEndNoticeDismissed = false;
     selected = null;
     undoCount++;
     lastTickTs = Date.now();
@@ -1183,12 +1187,337 @@ function announceHint(message) {
   setTimeout(() => { announcer.textContent = message; }, 20);
 }
 
+const REACHABILITY_SUIT_TO_IDX = { '♠': 0, '♥': 1, '♦': 2, '♣': 3 };
+
+function cardToReachabilityCode(c) {
+  if (!c) return 0;
+  const s = REACHABILITY_SUIT_TO_IDX[c.suit];
+  if (s === undefined || !Number.isInteger(c.value) || c.value < 1 || c.value > 13) return 0;
+  return (s << 4) | c.value;
+}
+
+function canFoundationCode(code, topCode) {
+  if (!code) return false;
+  if (!topCode) return (code & 15) === 1;
+  return (code >> 4) === (topCode >> 4) && (code & 15) === (topCode & 15) + 1;
+}
+
+function canTableauCode(code, targetCode) {
+  if (!code || !targetCode) return false;
+  return (code >> 4) === (targetCode >> 4) && (code & 15) === (targetCode & 15) - 1;
+}
+
+function isDominantFoundationCode(code, foundationsArr) {
+  const v = code & 15;
+  if (v === 1) return true;
+  const s = code >> 4;
+  const neededPrev = v - 1;
+  let coveredCount = 0;
+  for (let f = 0; f < foundationsArr.length; f++) {
+    const top = foundationsArr[f];
+    if (top && (top >> 4) === s && (top & 15) >= neededPrev) {
+      coveredCount++;
+      if (coveredCount >= DECK_COUNT) return true;
+    }
+  }
+  return false;
+}
+
+function isSolvedReachabilityNode(node) {
+  for (let h = 0; h < node.hand.length; h++) {
+    if (node.hand[h] !== 0) return false;
+  }
+  for (let i = 0; i < node.cols.length; i++) {
+    if (node.cols[i].fd > 0 || node.cols[i].up.length > 0) return false;
+  }
+  return true;
+}
+
+function cloneReachabilityNode(node) {
+  return {
+    foundations: node.foundations.slice(),
+    hand: node.hand.slice(),
+    cols: node.cols.map(col => ({ fd: col.fd, up: col.up.slice() }))
+  };
+}
+
+function collapseDominantFoundations(node, goalMode) {
+  let moved = true;
+  while (moved) {
+    moved = false;
+    for (let h = 0; h < node.hand.length; h++) {
+      const code = node.hand[h];
+      if (!code || !isDominantFoundationCode(code, node.foundations)) continue;
+      for (let f = 0; f < node.foundations.length; f++) {
+        if (canFoundationCode(code, node.foundations[f])) {
+          node.foundations[f] = code;
+          node.hand[h] = 0;
+          moved = true;
+          if (goalMode === 'win' && isSolvedReachabilityNode(node)) return true;
+          break;
+        }
+      }
+    }
+    for (let i = 0; i < node.cols.length; i++) {
+      const col = node.cols[i];
+      if (!col.up.length) continue;
+      const top = col.up[col.up.length - 1];
+      if (!isDominantFoundationCode(top, node.foundations)) continue;
+      for (let f = 0; f < node.foundations.length; f++) {
+        if (canFoundationCode(top, node.foundations[f])) {
+          col.up.pop();
+          node.foundations[f] = top;
+          moved = true;
+          if (goalMode === 'reveal' && col.up.length === 0 && col.fd > 0) return true;
+          if (goalMode === 'win' && isSolvedReachabilityNode(node)) return true;
+          break;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function serializeReachabilityNode(node) {
+  const fKey = node.foundations.slice().sort((a, b) => a - b).join(',');
+  const hKey = node.hand.filter(c => c !== 0).sort((a, b) => a - b).join(',');
+  const tParts = [];
+  for (let i = 0; i < node.cols.length; i++) {
+    const col = node.cols[i];
+    if (col.fd === 0 && col.up.length === 0) continue;
+    tParts.push(`${col.fd}:${col.up.join(',')}`);
+  }
+  tParts.sort();
+  return `${fKey}/${hKey}/${tParts.join('|')}`;
+}
+
+/**
+ * Budgeted BFS reachability check over visible cards (never inspects face-down identities).
+ * Returns:
+ * - { status: 'alive', goalType: 'reveal'|'win', steps, firstMove, visitedCount }
+ * - { status: 'dead_end', goalType, steps: null, firstMove: null, visitedCount } (exhaustively proven)
+ * - { status: 'unknown', goalType, steps: null, firstMove: null, visitedCount } (budget hit -> assume alive)
+ */
+function analyzeBoardReachability(rawState = null, { maxStates = 2500, maxDurationMs = 20 } = {}) {
+  const gameState = rawState || { tableau, hand, foundations };
+  const root = {
+    foundations: Array.from({ length: FOUNDATION_COUNT }, (_, f) => {
+      const pile = (gameState.foundations && gameState.foundations[f]) || [];
+      return pile.length ? cardToReachabilityCode(pile[pile.length - 1]) : 0;
+    }),
+    hand: (gameState.hand || []).map(cardToReachabilityCode),
+    cols: Array.from({ length: TABLEAU_COUNT }, (_, i) => {
+      const pile = (gameState.tableau && gameState.tableau[i]) || [];
+      let fd = 0;
+      const up = [];
+      for (let j = 0; j < pile.length; j++) {
+        if (pile[j] && pile[j].faceUp) {
+          const code = cardToReachabilityCode(pile[j]);
+          if (code) up.push(code);
+        } else {
+          fd++;
+        }
+      }
+      return { fd, up };
+    })
+  };
+
+  const hasFaceDown = root.cols.some(col => col.fd > 0);
+  const goalMode = hasFaceDown ? 'reveal' : 'win';
+  if (goalMode === 'win' && isSolvedReachabilityNode(root)) {
+    return { status: 'alive', goalType: 'win', steps: 0, firstMove: null, visitedCount: 1 };
+  }
+
+  const visited = new Set([serializeReachabilityNode(root)]);
+  const queue = [{ node: root, depth: 0, firstMove: null }];
+  const startTime = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+
+  const tryEnqueue = (child, parentItem, candidateMove, directGoal) => {
+    const firstMove = parentItem.firstMove || candidateMove;
+    const steps = parentItem.depth + 1;
+    if (directGoal || collapseDominantFoundations(child, goalMode)) {
+      return { status: 'alive', goalType: goalMode, steps, firstMove, visitedCount: visited.size };
+    }
+    const key = serializeReachabilityNode(child);
+    if (visited.has(key)) return null;
+    visited.add(key);
+    if (visited.size > maxStates) {
+      return { status: 'unknown', goalType: goalMode, steps: null, firstMove: null, visitedCount: visited.size };
+    }
+    queue.push({ node: child, depth: steps, firstMove });
+    return null;
+  };
+
+  let head = 0;
+  while (head < queue.length) {
+    if ((head & 63) === 0) {
+      const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+      if (now - startTime >= maxDurationMs) {
+        return { status: 'unknown', goalType: goalMode, steps: null, firstMove: null, visitedCount: visited.size };
+      }
+    }
+
+    const item = queue[head++];
+    const node = item.node;
+    let firstEmptyCol = -1;
+    for (let i = 0; i < node.cols.length; i++) {
+      if (node.cols[i].fd === 0 && node.cols[i].up.length === 0) {
+        firstEmptyCol = i;
+        break;
+      }
+    }
+    const firstEmptyHand = node.hand.indexOf(0);
+
+    // 1. Hand -> Foundation
+    const seenHandForFoundation = new Set();
+    for (let h = 0; h < node.hand.length; h++) {
+      const code = node.hand[h];
+      if (!code || seenHandForFoundation.has(code)) continue;
+      seenHandForFoundation.add(code);
+      const seenFoundationTop = new Set();
+      for (let f = 0; f < node.foundations.length; f++) {
+        const top = node.foundations[f];
+        if (seenFoundationTop.has(top) || !canFoundationCode(code, top)) continue;
+        seenFoundationTop.add(top);
+        const child = cloneReachabilityNode(node);
+        child.foundations[f] = code;
+        child.hand[h] = 0;
+        const directGoal = goalMode === 'win' && isSolvedReachabilityNode(child);
+        const res = tryEnqueue(child, item, {
+          type: 'hand_to_foundation',
+          source: { handIdx: h },
+          target: { foundationIdx: f }
+        }, directGoal);
+        if (res) return res;
+      }
+    }
+
+    // 2. Pile Top -> Foundation
+    for (let i = 0; i < node.cols.length; i++) {
+      const col = node.cols[i];
+      if (!col.up.length) continue;
+      const topCard = col.up[col.up.length - 1];
+      const seenFoundationTop = new Set();
+      for (let f = 0; f < node.foundations.length; f++) {
+        const fTop = node.foundations[f];
+        if (seenFoundationTop.has(fTop) || !canFoundationCode(topCard, fTop)) continue;
+        seenFoundationTop.add(fTop);
+        const child = cloneReachabilityNode(node);
+        child.cols[i].up.pop();
+        child.foundations[f] = topCard;
+        const directGoal =
+          (goalMode === 'reveal' && child.cols[i].up.length === 0 && child.cols[i].fd > 0) ||
+          (goalMode === 'win' && isSolvedReachabilityNode(child));
+        const res = tryEnqueue(child, item, {
+          type: 'pile_to_foundation',
+          source: { pileIdx: i, cardIdx: col.fd + col.up.length - 1 },
+          target: { foundationIdx: f }
+        }, directGoal);
+        if (res) return res;
+      }
+    }
+
+    // 3. Hand -> Tableau
+    const seenHandForTableau = new Set();
+    for (let h = 0; h < node.hand.length; h++) {
+      const code = node.hand[h];
+      if (!code || seenHandForTableau.has(code)) continue;
+      seenHandForTableau.add(code);
+      if ((code & 15) === 13) {
+        if (firstEmptyCol !== -1) {
+          const child = cloneReachabilityNode(node);
+          child.cols[firstEmptyCol].up.push(code);
+          child.hand[h] = 0;
+          const res = tryEnqueue(child, item, {
+            type: 'hand_to_tableau',
+            source: { handIdx: h },
+            target: { pileIdx: firstEmptyCol, targetCardIdx: null }
+          }, false);
+          if (res) return res;
+        }
+      } else {
+        for (let t = 0; t < node.cols.length; t++) {
+          const destCol = node.cols[t];
+          if (!destCol.up.length) continue;
+          if (!canTableauCode(code, destCol.up[destCol.up.length - 1])) continue;
+          const child = cloneReachabilityNode(node);
+          child.cols[t].up.push(code);
+          child.hand[h] = 0;
+          const res = tryEnqueue(child, item, {
+            type: 'hand_to_tableau',
+            source: { handIdx: h },
+            target: { pileIdx: t, targetCardIdx: destCol.fd + destCol.up.length - 1 }
+          }, false);
+          if (res) return res;
+        }
+      }
+    }
+
+    // 4. Pile -> Tableau
+    for (let i = 0; i < node.cols.length; i++) {
+      const col = node.cols[i];
+      for (let j = 0; j < col.up.length; j++) {
+        const code = col.up[j];
+        if ((code & 15) === 13) {
+          if (firstEmptyCol !== -1 && (j > 0 || col.fd > 0)) {
+            const child = cloneReachabilityNode(node);
+            const moving = child.cols[i].up.splice(j);
+            child.cols[firstEmptyCol].up.push(...moving);
+            const directGoal = goalMode === 'reveal' && j === 0 && col.fd > 0;
+            const res = tryEnqueue(child, item, {
+              type: 'pile_to_tableau',
+              source: { pileIdx: i, cardIdx: col.fd + j },
+              target: { pileIdx: firstEmptyCol, targetCardIdx: null }
+            }, directGoal);
+            if (res) return res;
+          }
+        } else {
+          for (let t = 0; t < node.cols.length; t++) {
+            if (t === i) continue;
+            const destCol = node.cols[t];
+            if (!destCol.up.length) continue;
+            if (!canTableauCode(code, destCol.up[destCol.up.length - 1])) continue;
+            const child = cloneReachabilityNode(node);
+            const moving = child.cols[i].up.splice(j);
+            child.cols[t].up.push(...moving);
+            const directGoal = goalMode === 'reveal' && j === 0 && col.fd > 0;
+            const res = tryEnqueue(child, item, {
+              type: 'pile_to_tableau',
+              source: { pileIdx: i, cardIdx: col.fd + j },
+              target: { pileIdx: t, targetCardIdx: destCol.fd + destCol.up.length - 1 }
+            }, directGoal);
+            if (res) return res;
+          }
+        }
+      }
+    }
+
+    // 5. Pile Top -> Hand (first empty reserve cell only; empty cells are symmetric)
+    if (firstEmptyHand !== -1) {
+      for (let i = 0; i < node.cols.length; i++) {
+        const col = node.cols[i];
+        if (!col.up.length) continue;
+        const child = cloneReachabilityNode(node);
+        const movedCard = child.cols[i].up.pop();
+        child.hand[firstEmptyHand] = movedCard;
+        const directGoal = goalMode === 'reveal' && child.cols[i].up.length === 0 && child.cols[i].fd > 0;
+        const res = tryEnqueue(child, item, {
+          type: 'pile_to_hand',
+          source: { pileIdx: i, cardIdx: col.fd + col.up.length - 1 },
+          target: { handIdx: firstEmptyHand }
+        }, directGoal);
+        if (res) return res;
+      }
+    }
+  }
+
+  return { status: 'dead_end', goalType: goalMode, steps: null, firstMove: null, visitedCount: visited.size };
+}
+
 function showHint() {
   clearHints();
-  const legalMoves = enumerateMoves({
-    includeCellShuffles: true,
-    includeAllCellMoves: true
-  });
+  const moveState = getMoveAvailabilityState();
+  const legalMoves = moveState.legalMoves;
 
   if (!legalMoves.length) {
     announceHint('No legal moves available.');
@@ -1196,10 +1525,30 @@ function showHint() {
     return;
   }
 
+  if (moveState.isDeadEnd) {
+    const msg = 'No path forward — remaining moves cannot uncover face-down cards or win. Try Undo or Restart Deal.';
+    announceHint(msg);
+    showToast(msg);
+    return;
+  }
+
   const highlightedCount = highlightLegalMoves(legalMoves);
   if (highlightedCount === 0) {
     for (let h = 0; h < hand.length; h++) {
       if (!hand[h]) highlightHand(h, 'target');
+    }
+    const suggested = moveState.reachability && moveState.reachability.firstMove;
+    if (suggested && suggested.type === 'pile_to_hand') {
+      highlightPileCard(suggested.source.pileIdx, suggested.source.cardIdx, 'legal');
+      const card = tableau[suggested.source.pileIdx]?.[suggested.source.cardIdx];
+      const cardLabel = card ? `${card.rank}${card.suit}` : 'the highlighted card';
+      const steps = moveState.reachability.steps || 1;
+      const msg = steps === 1
+        ? `Move ${cardLabel} to a reserve cell to uncover a card.`
+        : `Move ${cardLabel} to a reserve cell (opens a path in ${steps} moves).`;
+      announceHint(msg);
+      showToast(msg);
+      return;
     }
     announceHint('Only reserve-cell moves are available.');
     showToast('Only reserve-cell moves are available.');
@@ -1228,20 +1577,30 @@ function checkGameState() {
     celebrate();
     recordGameResult('win');
     document.getElementById('modalWin').classList.add('active');
-  } else {
-    const moveState = getMoveAvailabilityState();
-    if (!moveState.hasLegalMoves) {
-      if (canFinalizeLoss()) recordGameResult('loss');
-      setLoseModalContent({
-        title: 'Out of Moves',
-        message: 'No legal moves remain.'
-      });
-      document.getElementById('modalLose').classList.add('active');
-    }
+    return;
+  }
+
+  const moveState = getMoveAvailabilityState();
+  if (!moveState.hasLegalMoves) {
+    if (canFinalizeLoss()) recordGameResult('loss');
+    setLoseModalContent({
+      title: 'Out of Moves',
+      message: 'No legal moves remain.',
+      allowKeepPlaying: false
+    });
+    document.getElementById('modalLose').classList.add('active');
+  } else if (moveState.isDeadEnd && !deadEndNoticeDismissed) {
+    if (canFinalizeLoss()) recordGameResult('loss');
+    setLoseModalContent({
+      title: 'No Path Forward',
+      message: 'Remaining moves cannot uncover any face-down cards or finish the game.',
+      allowKeepPlaying: true
+    });
+    document.getElementById('modalLose').classList.add('active');
   }
 }
 
-function getMoveAvailabilityState({ state = null } = {}) {
+function getMoveAvailabilityState({ state = null, checkReachability = true } = {}) {
   const gameState = state || { tableau, hand, foundations };
   const legalMoves = enumerateMoves({
     includeCellShuffles: true,
@@ -1249,19 +1608,34 @@ function getMoveAvailabilityState({ state = null } = {}) {
     state: gameState
   });
 
+  const reachability = (legalMoves.length > 0 && checkReachability)
+    ? analyzeBoardReachability(gameState)
+    : { status: legalMoves.length > 0 ? 'unknown' : 'dead_end', goalType: null, steps: null, firstMove: null, visitedCount: 0 };
+
+  const isDeadEnd = legalMoves.length === 0 || reachability.status === 'dead_end';
+
   return {
     hasLegalMoves: legalMoves.length > 0,
-    hasPracticalMoves: legalMoves.length > 0,
+    hasPracticalMoves: !isDeadEnd,
+    isDeadEnd,
+    reachability,
     legalMoves,
-    practicalMoves: legalMoves
+    practicalMoves: isDeadEnd ? [] : legalMoves
   };
 }
 
-function setLoseModalContent({ title, message }) {
+function dismissDeadEndModal() {
+  deadEndNoticeDismissed = true;
+  document.getElementById('modalLose')?.classList.remove('active');
+}
+
+function setLoseModalContent({ title, message, allowKeepPlaying = false }) {
   const titleEl = document.getElementById('modalLoseTitle');
   const messageEl = document.getElementById('modalLoseMessage');
+  const keepPlayingBtn = document.getElementById('keepPlayingBtn');
   if (titleEl) titleEl.textContent = title;
   if (messageEl) messageEl.textContent = message;
+  if (keepPlayingBtn) keepPlayingBtn.hidden = !allowKeepPlaying;
 }
 
 function enumerateMoves({ includeCellShuffles = true, state = null } = {}) {
@@ -2098,6 +2472,12 @@ document.addEventListener('keydown', (event) => {
     const dealModal = document.getElementById('modalDeal');
     if (dealModal?.classList.contains('active')) {
       closeDealModal();
+      return;
+    }
+    const loseModal = document.getElementById('modalLose');
+    const keepPlayingBtn = document.getElementById('keepPlayingBtn');
+    if (loseModal?.classList.contains('active') && keepPlayingBtn && !keepPlayingBtn.hidden) {
+      dismissDeadEndModal();
       return;
     }
     if (mobileMenuQuery.matches && headerEl?.classList.contains('menu-open')) {

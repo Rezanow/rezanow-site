@@ -8,7 +8,7 @@
   <meta name="color-scheme" content="light dark" />
   <meta name="theme-color" content="#205c36" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#133622" media="(prefers-color-scheme: dark)" />
-  <link rel="stylesheet" href="solitaire.css?v=0.2.44" />
+  <link rel="stylesheet" href="solitaire.css?v=0.2.45" />
 </head>
 <body class="suit-style-normal">
   <header>
@@ -128,6 +128,7 @@
         <button onclick="undo()">Undo</button>
         <button onclick="restartDeal()">Restart Deal</button>
         <button class="share-deal-btn" onclick="copyDealLink()">Copy Share Link</button>
+        <button id="keepPlayingBtn" onclick="dismissDeadEndModal()" hidden>Keep Playing</button>
         <button onclick="start()">New Game</button>
       </div>
     </div>
@@ -248,10 +249,10 @@
     </div>
   </div>
 
-  <script type="module" src="solitaire-firebase.js?v=0.2.44"></script>
+  <script type="module" src="solitaire-firebase.js?v=0.2.45"></script>
   <script>
     window.SOLITAIRE_CONFIG = {
-      appVersion: "v0.2.44",
+      appVersion: "v0.2.45",
       gameMode: "russian_reserve",
       deckCount: 1,
       tableauCount: 7,
@@ -324,6 +325,6 @@
       }
     };
   </script>
-  <script src="solitaire.js?v=0.2.44"></script>
+  <script src="solitaire.js?v=0.2.45"></script>
 </body>
 </html>
