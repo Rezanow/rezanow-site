@@ -17,7 +17,7 @@ test.describe('Russian Reserve regression tests', () => {
     });
 
     await page.goto('/');
-    await expect(page.locator('#appVersion')).toHaveText('v0.2.44');
+    await expect(page.locator('#appVersion')).toHaveText('v0.2.45');
     const dealSummary = await page.evaluate(() => ({
       totalCards: tableau.reduce((n, p) => n + p.length, 0) + hand.filter(Boolean).length + foundations.reduce((n, p) => n + p.length, 0),
       cardWidth: parseFloat(getComputedStyle(document.querySelector('.card')).width),
@@ -43,7 +43,12 @@ test.describe('Russian Reserve regression tests', () => {
         [],
         [],
       ];
-      foundations = [[], [], [], []];
+      foundations = [
+        [],
+        ranks.slice(0, 12).map(r => card('♠', r)),
+        [],
+        [],
+      ];
       hand = [null, null, null];
       selected = { type: 'pile', idx: 0, cardIdx: 0 };
       render();
@@ -210,7 +215,10 @@ test.describe('Russian Reserve regression tests', () => {
     await page.goto('/');
     await page.evaluate(() => {
       tableau = [
-        [{ suit: '♠', rank: '9', value: 9, faceUp: true }],
+        [
+          { suit: '♣', rank: '5', value: 5, faceUp: false },
+          { suit: '♠', rank: '9', value: 9, faceUp: true },
+        ],
         [{ suit: '♥', rank: '4', value: 4, faceUp: true }],
         [], [], [], [], [],
       ];
@@ -223,45 +231,36 @@ test.describe('Russian Reserve regression tests', () => {
 
     const targetCells = await page.locator('.hand-slot.hint-target').count();
     expect(targetCells).toBe(3);
+    await expect(page.locator('.card.hint-legal')).toHaveCount(1);
   });
 
-  test('export produces compact save and rejected import does not corrupt existing localStorage', async ({ page }) => {
+  test('export and import save UI are removed while localStorage auto-save persists across reloads', async ({ page }) => {
     await page.goto('/');
+    await expect(page.locator('#exportBtn')).toHaveCount(0);
+    await expect(page.locator('#importBtn')).toHaveCount(0);
+    await expect(page.locator('#modalExport')).toHaveCount(0);
+    await expect(page.locator('#modalImport')).toHaveCount(0);
+
     await page.evaluate(() => {
       start();
-      // Make a move so historyStack is non-empty
-      for (let i = 0; i < 7; i++) {
-        if (tableau[i].length && executePileToHand(i, 0)) break;
-      }
+      hand[0] = null;
+      executePileToHand(0, 0);
     });
+    const beforeReload = await page.evaluate(() => ({
+      seed: currentSeed,
+      moveCount,
+      hand0: hand[0] ? `${hand[0].rank}${hand[0].suit}` : null,
+    }));
+    expect(beforeReload.moveCount).toBe(1);
+    expect(beforeReload.hand0).toBeTruthy();
 
-    const originalSaved = await page.evaluate(() => localStorage.getItem(GAME_STATE_KEY));
-    const exportedCode = await page.evaluate(() => {
-      exportSave();
-      return document.getElementById('exportSaveData').value;
-    });
-
-    const decodedExport = await page.evaluate((code) => JSON.parse(decodeURIComponent(atob(code))), exportedCode);
-    expect(decodedExport.historyStack).toEqual([]);
-
-    // Incompatible import (cells0 variant with a card in hand[0]) must fail without clobbering localStorage
-    const badImportError = await page.evaluate(() => {
-      const badState = {
-        tableau: [[], [], [], [], [], [], []],
-        foundations: [[], [], [], []],
-        hand: [{ suit: '♠', rank: 'A', value: 1, faceUp: true }],
-        currentDealVariantKey: 'cells0',
-      };
-      try {
-        applyImportedSaveState(badState);
-        return null;
-      } catch (e) {
-        return e.message;
-      }
-    });
-    expect(badImportError).toBeTruthy();
-    const afterBadImport = await page.evaluate(() => localStorage.getItem(GAME_STATE_KEY));
-    expect(afterBadImport).toBe(originalSaved);
+    await page.reload();
+    const afterReload = await page.evaluate(() => ({
+      seed: currentSeed,
+      moveCount,
+      hand0: hand[0] ? `${hand[0].rank}${hand[0].suit}` : null,
+    }));
+    expect(afterReload).toEqual(beforeReload);
   });
 
   test('loadStatsHistory sanitizes malformed entries without losing valid stats', async ({ page }) => {
@@ -338,7 +337,7 @@ test.describe('Double Russian Reserve regression tests', () => {
     });
 
     await page.goto('/double_russian_reserve.html');
-    await expect(page.locator('#appVersion')).toHaveText('v0.1.8');
+    await expect(page.locator('#appVersion')).toHaveText('v0.1.9');
     const dealSummary = await page.evaluate(() => ({
       totalCards: tableau.reduce((n, p) => n + p.length, 0) + hand.filter(Boolean).length + foundations.reduce((n, p) => n + p.length, 0),
       cardWidth: parseFloat(getComputedStyle(document.querySelector('.card')).width),
@@ -428,7 +427,7 @@ test.describe('UX polish features', () => {
     await expect(page.locator('#toastBanner')).toHaveText('Stats cleared.');
   });
 
-  test('Escape and backdrop clicks close Stats, Export, Import, and Rules modals', async ({ page }) => {
+  test('Escape and backdrop clicks close Stats, Deal, and Rules modals', async ({ page }) => {
     await page.goto('/');
 
     await page.locator('#statsBtn').click();
@@ -441,15 +440,10 @@ test.describe('UX polish features', () => {
     await page.keyboard.press('Escape');
     await expect(page.locator('#rulesModal')).toHaveClass(/hidden/);
 
-    await page.locator('#exportBtn').click();
-    await expect(page.locator('#modalExport')).toHaveClass(/active/);
-    await page.locator('#modalExport').click({ position: { x: 5, y: 5 } });
-    await expect(page.locator('#modalExport')).not.toHaveClass(/active/);
-
-    await page.locator('#importBtn').click();
-    await expect(page.locator('#modalImport')).toHaveClass(/active/);
-    await page.locator('#modalImport').click({ position: { x: 5, y: 5 } });
-    await expect(page.locator('#modalImport')).not.toHaveClass(/active/);
+    await page.locator('#dealSeedStat').click();
+    await expect(page.locator('#modalDeal')).toHaveClass(/active/);
+    await page.locator('#modalDeal').click({ position: { x: 5, y: 5 } });
+    await expect(page.locator('#modalDeal')).not.toHaveClass(/active/);
   });
 
   test('keyboard shortcuts (H, A, Ctrl+Z) work in play and are ignored in form fields', async ({ page }) => {
@@ -488,10 +482,13 @@ test.describe('UX polish features', () => {
     expect(await page.evaluate(() => foundations[0].length)).toBe(1);
     await expect(page.locator('#modalLose')).not.toHaveClass(/active/);
 
-    // Invalid import uses non-blocking toast instead of alert() and typing 'h'/'a' doesn't trigger shortcuts
-    await page.locator('#importBtn').click();
-    await page.locator('#importSaveData').fill('haha-invalid');
-    await page.locator('#modalImport button', { hasText: 'Import' }).click();
+    // Typing 'h'/'a' inside form inputs does not trigger game shortcuts, and invalid submit uses non-blocking toast
+    await page.locator('#dealSeedStat').click();
+    await page.locator('#customDealSeedInput').click();
+    await page.keyboard.type('ha');
+    expect(await page.evaluate(() => foundations[0].length)).toBe(1);
+    await page.locator('#customDealSeedInput').fill('');
+    await page.locator('#modalDeal button', { hasText: 'Play Deal' }).click();
     await expect(page.locator('#toastBanner')).toHaveClass(/toast-error/);
     expect(dialogs).toEqual([]);
   });
@@ -502,7 +499,7 @@ test.describe('UX polish features', () => {
     expect(href).toBe('double_russian_reserve.html');
     await page.locator('a.header-link-btn', { hasText: 'Double Russian Reserve' }).click();
     await expect(page).toHaveURL(/\/double_russian_reserve(\.html)?$/);
-    await expect(page.locator('#appVersion')).toHaveText('v0.1.8');
+    await expect(page.locator('#appVersion')).toHaveText('v0.1.9');
   });
 });
 
@@ -610,7 +607,7 @@ test.describe('Dark mode high-contrast preservation', () => {
       const hearts = document.querySelector('.card.face.suit-hearts');
       const diamonds = document.querySelector('.card.face.suit-diamonds');
       const clubs = document.querySelector('.card.face.suit-clubs');
-      const exportModalBox = document.querySelector('#modalExport .modal-box');
+      const modalBox = document.querySelector('#modalDeal .modal-box');
       return {
         metaContent: meta ? meta.getAttribute('content') : null,
         rootScheme,
@@ -619,8 +616,8 @@ test.describe('Dark mode high-contrast preservation', () => {
         heartsBg: getComputedStyle(hearts).backgroundColor,
         diamondsBg: getComputedStyle(diamonds).backgroundColor,
         clubsBg: getComputedStyle(clubs).backgroundColor,
-        exportModalBg: getComputedStyle(exportModalBox).backgroundColor,
-        exportModalColor: getComputedStyle(exportModalBox).color,
+        modalBg: getComputedStyle(modalBox).backgroundColor,
+        modalColor: getComputedStyle(modalBox).color,
       };
     });
 
@@ -632,7 +629,155 @@ test.describe('Dark mode high-contrast preservation', () => {
     expect(styles.diamondsBg).toBe('rgb(255, 213, 79)');
     expect(styles.clubsBg).toBe('rgb(18, 125, 85)');
     expect(new Set([styles.spadesBg, styles.heartsBg, styles.diamondsBg, styles.clubsBg]).size).toBe(4);
-    expect(styles.exportModalBg).toBe('rgb(30, 36, 33)');
-    expect(styles.exportModalColor).toBe('rgb(238, 243, 239)');
+    expect(styles.modalBg).toBe('rgb(30, 36, 33)');
+    expect(styles.modalColor).toBe('rgb(238, 243, 239)');
   });
 });
+
+test.describe('Dead-end detection & multi-step reserve hints', () => {
+  test('detects dead end with open free cells (exact blocked face-down trap), allows Keep Playing, and updates Hint', async ({ page }) => {
+    await page.goto('/');
+    const result = await page.evaluate(() => {
+      const ranks = ['', 'A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+      const mk = (suit, value, faceUp = true) => ({ suit, rank: ranks[value], value, faceUp });
+      const mkRun = (suit, from, to) => {
+        const out = [];
+        for (let v = from; v <= to; v++) out.push(mk(suit, v, true));
+        return out;
+      };
+
+      // Exact board from user report: 3 empty reserve cells, but 5 diamonds block 3 face-down cards
+      // and clearing 5♠-K♠ strands 3♦ and 4♦ in 2 reserve cells with no path to uncover face-down cards.
+      foundations = [
+        mkRun('♣', 1, 13),
+        mkRun('♥', 1, 13),
+        mkRun('♦', 1, 1),
+        mkRun('♠', 1, 4),
+      ];
+      hand = [null, null, null];
+      tableau = [
+        [
+          mk('♠', 13), mk('♠', 12), mk('♠', 11), mk('♠', 10), mk('♠', 9),
+          mk('♠', 8), mk('♠', 7), mk('♠', 6), mk('♠', 5),
+          mk('♦', 4), mk('♦', 3),
+        ],
+        [],
+        [mk('♦', 13), mk('♦', 12)],
+        [
+          mk('♦', 11, false), mk('♦', 5, false), mk('♦', 2, false),
+          mk('♦', 10), mk('♦', 9), mk('♦', 8), mk('♦', 7), mk('♦', 6),
+        ],
+        [],
+        [],
+        [],
+      ];
+      historyStack = [JSON.stringify({ tableau, foundations, hand, moveCount: 71, undoCount: 2, elapsedMs: 187000, gameFinished: false, runResultRecorded: false, currentSeed: '7426084' })];
+      deadEndNoticeDismissed = false;
+      gameFinished = false;
+      runResultRecorded = false;
+      render();
+
+      const reachability = analyzeBoardReachability();
+      checkGameState();
+      return reachability;
+    });
+
+    expect(result.status).toBe('dead_end');
+    expect(result.goalType).toBe('reveal');
+
+    // Modal should pop up as "No Path Forward" with Keep Playing visible
+    await expect(page.locator('#modalLose')).toHaveClass(/active/);
+    await expect(page.locator('#modalLoseTitle')).toHaveText('No Path Forward');
+    await expect(page.locator('#keepPlayingBtn')).toBeVisible();
+
+    // Clicking Keep Playing dismisses the notice and does not re-nag on a subsequent shuffle
+    await page.locator('#keepPlayingBtn').click();
+    await expect(page.locator('#modalLose')).not.toHaveClass(/active/);
+
+    await page.evaluate(() => {
+      executePileToHand(3, 0);
+      render();
+      checkGameState();
+    });
+    await expect(page.locator('#modalLose')).not.toHaveClass(/active/);
+
+    // Hint should report no path forward instead of highlighting useless free-cell shuffles
+    await page.locator('#hintBtn').click();
+    await expect(page.locator('.card.hint-legal')).toHaveCount(0);
+    await expect(page.locator('.hand-slot.hint-target')).toHaveCount(0);
+    await expect(page.locator('#toastBanner')).toContainText('No path forward');
+
+    // Undo resets deadEndNoticeDismissed so dead-end detection can warn again
+    await page.locator('#undoBtn').click();
+    expect(await page.evaluate(() => deadEndNoticeDismissed)).toBe(false);
+  });
+
+  test('does not falsely flag solvable multi-step reserve-cell boards and hints the exact first card', async ({ page }) => {
+    await page.goto('/');
+    const result = await page.evaluate(() => {
+      const ranks = ['', 'A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+      const mk = (suit, value, faceUp = true) => ({ suit, rank: ranks[value], value, faceUp });
+
+      // 2 face-up diamonds on top of 1 face-down card with 2 empty reserve cells -> solvable in 2 steps!
+      foundations = [[], [], [], []];
+      hand = [null, null, mk('♣', 8)];
+      tableau = [
+        [mk('♦', 2, false), mk('♦', 10), mk('♦', 9)],
+        [mk('♠', 7)],
+        [], [], [], [], [],
+      ];
+      deadEndNoticeDismissed = false;
+      gameFinished = false;
+      render();
+
+      const reachability = analyzeBoardReachability();
+      checkGameState();
+      return reachability;
+    });
+
+    expect(result.status).toBe('alive');
+    expect(result.goalType).toBe('reveal');
+    expect(result.steps).toBe(2);
+    expect(result.firstMove.type).toBe('pile_to_hand');
+    expect(result.firstMove.source).toEqual({ pileIdx: 0, cardIdx: 2 });
+
+    // Must NOT open #modalLose
+    await expect(page.locator('#modalLose')).not.toHaveClass(/active/);
+
+    // Clicking Hint highlights 9♦ and the 2 empty reserve cells
+    await page.locator('#hintBtn').click();
+    await expect(page.locator('.card.hint-legal')).toHaveCount(1);
+    await expect(page.locator('.hand-slot.hint-target')).toHaveCount(2);
+    await expect(page.locator('#toastBanner')).toContainText('9♦');
+    await expect(page.locator('#toastBanner')).toContainText('2 moves');
+  });
+
+  test('Double Russian Reserve detects proven dead ends with open reserve cells', async ({ page }) => {
+    await page.goto('/double_russian_reserve');
+    const result = await page.evaluate(() => {
+      const ranks = ['', 'A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+      const mk = (suit, value, faceUp = true) => ({ suit, rank: ranks[value], value, faceUp });
+
+      // 7 face-up cards blocking a face-down card with 6 empty reserve cells and no tableau/foundation targets -> dead end
+      foundations = Array.from({ length: 8 }, () => []);
+      hand = [null, null, null, null, null, null];
+      tableau = Array.from({ length: 14 }, () => []);
+      tableau[0] = [
+        mk('♦', 2, false),
+        mk('♦', 10), mk('♦', 9), mk('♦', 8), mk('♦', 7), mk('♦', 6), mk('♦', 5), mk('♦', 4),
+      ];
+      deadEndNoticeDismissed = false;
+      gameFinished = false;
+      render();
+
+      const reachability = analyzeBoardReachability();
+      checkGameState();
+      return reachability;
+    });
+
+    expect(result.status).toBe('dead_end');
+    await expect(page.locator('#modalLose')).toHaveClass(/active/);
+    await expect(page.locator('#modalLoseTitle')).toHaveText('No Path Forward');
+  });
+});
+

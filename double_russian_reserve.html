@@ -8,7 +8,7 @@
   <meta name="color-scheme" content="light dark" />
   <meta name="theme-color" content="#205c36" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#133622" media="(prefers-color-scheme: dark)" />
-  <link rel="stylesheet" href="solitaire.css?v=0.1.8" />
+  <link rel="stylesheet" href="solitaire.css?v=0.1.9" />
 </head>
 <body class="suit-style-normal">
   <header>
@@ -42,8 +42,6 @@
       <a href="index.html" class="header-link-btn">Russian Reserve</a>
       <button id="rulesBtn" title="View rules">Rules</button>
       <button id="statsBtn" title="View stats">Stats</button>
-      <button id="exportBtn" onclick="exportSave()">Export Save</button>
-      <button id="importBtn" onclick="showImportModal()">Import Save</button>
       <button id="restartBtn" title="Restart current deal from move 0">Restart Deal</button>
       <button id="autoBtn">Auto</button>
       <button id="giveUpBtn">Give Up</button>
@@ -131,6 +129,7 @@
         <button onclick="undo()">Undo</button>
         <button onclick="restartDeal()">Restart Deal</button>
         <button class="share-deal-btn" onclick="copyDealLink()">Copy Share Link</button>
+        <button id="keepPlayingBtn" onclick="dismissDeadEndModal()" hidden>Keep Playing</button>
         <button onclick="start()">New Game</button>
       </div>
     </div>
@@ -143,30 +142,6 @@
       <div class="modal-actions">
         <button id="resetStatsBtn">Reset Stats</button>
         <button id="closeStatsBtn">Close</button>
-      </div>
-    </div>
-  </div>
-
-  <div id="modalExport" class="modal-overlay">
-    <div class="modal-box" style="max-width: 400px; width: 90%;">
-      <h2>Export Save Data</h2>
-      <p style="font-size: 13px;">Copy this code to transfer your progress to another device.</p>
-      <textarea id="exportSaveData" readonly autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" inputmode="text" style="width: 100%; height: 80px; margin-bottom: 10px; font-size: 11px; resize: none;"></textarea>
-      <div class="modal-actions">
-        <button id="copyExportBtn" onclick="copyExportData()">Copy</button>
-        <button onclick="closeExportModal()">Close</button>
-      </div>
-    </div>
-  </div>
-
-  <div id="modalImport" class="modal-overlay">
-    <div class="modal-box" style="max-width: 400px; width: 90%;">
-      <h2>Import Save Data</h2>
-      <p style="font-size: 13px;">Paste a previously exported save code here.</p>
-      <textarea id="importSaveData" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" inputmode="text" style="width: 100%; height: 80px; margin-bottom: 10px; font-size: 11px; resize: none;"></textarea>
-      <div class="modal-actions">
-        <button onclick="importSave()">Import</button>
-        <button onclick="closeImportModal()">Cancel</button>
       </div>
     </div>
   </div>
@@ -240,10 +215,10 @@
     </div>
   </div>
 
-  <script type="module" src="solitaire-firebase.js?v=0.1.8"></script>
+  <script type="module" src="solitaire-firebase.js?v=0.1.9"></script>
   <script>
     window.SOLITAIRE_CONFIG = {
-      appVersion: "v0.1.8",
+      appVersion: "v0.1.9",
       gameMode: "double_russian_reserve",
       deckCount: 2,
       tableauCount: 14,
@@ -276,6 +251,6 @@
       }
     };
   </script>
-  <script src="solitaire.js?v=0.1.8"></script>
+  <script src="solitaire.js?v=0.1.9"></script>
 </body>
 </html>
